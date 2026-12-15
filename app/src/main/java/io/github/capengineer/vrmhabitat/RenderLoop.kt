@@ -78,7 +78,8 @@ class RenderLoop(private val context:Context,private val onError:(String)->Unit=
         val now=SystemClock.elapsedRealtime()
         try{
             if(now-lightAt>15000){light=settings.light();lightAt=now}
-            sc.draw(width,height,Behavior.pose((now-actionStart)/1000f,(now-touch)/1000f,action),settings,light)
+            val t=(now-actionStart)/1000f
+            sc.draw(width,height,Behavior.pose(t,(now-touch)/1000f,action),settings,light,t,action)
             check(eglSwapBuffers(display,eglSurface)){"EGL swap failed"}
             if(visible&&!closed)handler.postDelayed(frame,(33-(SystemClock.elapsedRealtime()-now)).coerceAtLeast(5))
         }catch(e:Exception){fail(e)}

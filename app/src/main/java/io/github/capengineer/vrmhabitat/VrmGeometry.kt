@@ -9,7 +9,9 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.*
 
-data class Geometry(val xyz: FloatArray, val colors: IntArray) {
+data class Geometry(val xyz: FloatArray, val colors: IntArray,
+    val normals: FloatArray? = null, val joints: ByteArray? = null,
+    val weights: FloatArray? = null, val rig: HumanoidRig? = null) {
     val triangleCount get() = colors.size
 }
 
@@ -74,6 +76,44 @@ object VrmGeometry {
         val materials = root.optJSONArray("materials") ?: JSONArray()
         val positions = FloatArray(MAX_TRIANGLES * 9)
         val colors = IntArray(MAX_TRIANGLES)
+        val normals = FloatArray(MAX_TRIANGLES * 9)
+        val joints = ByteArray(MAX_TRIANGLES * 12)
+        val weights = FloatArray(MAX_TRIANGLES * 12)
+        val boneNames = HumanoidRig.NAMES
+        val boneNodes = IntArray(boneNames.size) { -1 }
+        val humanoid = if(v0) ext.optJSONObject("VRM")?.optJSONObject("humanoid") else ext.optJSONObject("VRMC_vrm")?.optJSONObject("humanoid")
+        if(v0){
+            val hb=humanoid?.optJSONArray("humanBones") ?: JSONArray()
+            for(i in 0 until hb.length()){
+                val item=hb.getJSONObject(i);val id=boneNames.indexOf(item.optString("bone"))
+                if(id>=0)boneNodes[id]=item.optInt("node",-1)
+            }
+        }else{
+            val hb=humanoid?.optJSONObject("humanBones")
+            for(i in boneNames.indices)boneNodes[i]=hb?.optJSONObject(boneNames[i])?.optInt("node",-1)?:-1
+        }
+        val parents=IntArray(nodes.length()){ -1 }
+        for(i in 0 until nodes.length()){
+            val ch=nodes.getJSONObject(i).optJSONArray("children")?:JSONArray()
+            for(k in 0 until ch.length()){val id=ch.getInt(k);require(id in parents.indices && parents[id]==-1);parents[id]=i}
+        }
+        val pivots=FloatArray(boneNames.size*3)
+        val boneParents=IntArray(boneNames.size){-1}
+        fun nearest(nodeIndex:Int):Int {
+            var q=nodeIndex
+            var guard=0
+            while(q in parents.indices && guard++<128){
+                val id=boneNodes.indexOf(q)
+                if(id>=0)return id
+                q=parents[q]
+            }
+            return 0
+        }
+        for(i in 1 until boneNodes.size){
+            val n=boneNodes[i]
+            if(n in parents.indices)boneParents[i]=nearest(parents[n])
+        }
+        val skins=root.optJSONArray("skins")?:JSONArray()
         var tris = 0
         var processedVertices = 0
         val visited = BooleanArray(nodes.length())
@@ -129,6 +169,12 @@ object VrmGeometry {
             val world=FloatArray(16)
             Matrix.multiplyMM(world,0,parent,0,local,0)
             require(world.all { it.isFinite() })
+            val boneId=boneNodes.indexOf(index)
+            if(boneId>0){
+                pivots[boneId*3]=world[12]*(if(v0)-1 else 1)
+                pivots[boneId*3+1]=world[13]
+                pivots[boneId*3+2]=world[14]*(if(v0)-1 else 1)
+            }
             if(node.has("mesh")) {
                 val ps=meshes.getJSONObject(node.getInt("mesh")).getJSONArray("primitives")
                 for(p in 0 until ps.length()){
@@ -139,6 +185,21 @@ object VrmGeometry {
                     processedVertices += pos.count
                     require(processedVertices <= MAX_VERTICES) { "Vertex limit exceeded: $processedVertices / $MAX_VERTICES" }
                     val verts=FloatArray(pos.count*3)
+                    val ns=if(attr.has("NORMAL"))span(attr.getInt("NORMAL"),"VEC3",3,setOf(5126)) else null
+                    val js=if(attr.has("JOINTS_0")&&node.has("skin"))span(attr.getInt("JOINTS_0"),"VEC4",4,setOf(5121,5123)) else null
+                    val ws=if(js!=null&&attr.has("WEIGHTS_0"))span(attr.getInt("WEIGHTS_0"),"VEC4",4,setOf(5121,5123,5126)) else null
+                    val skin=if(js!=null)skins.getJSONObject(node.getInt("skin")).getJSONArray("joints") else null
+                    require(ns==null||ns.count==pos.count)
+                    require(js==null||js.count==pos.count)
+                    require(ws==null||ws.count==pos.count)
+                    val normalMatrix=FloatArray(16)
+                    val inverse=FloatArray(16)
+                    val canNormal=Matrix.invertM(inverse,0,world,0)
+                    if(canNormal)Matrix.transposeM(normalMatrix,0,inverse,0)
+                    fun weightAt(s:Span,vi:Int,k:Int):Float{
+                        val offset=s.start+vi*s.stride
+                        return when(s.type){5121->(b.get(offset+k).toInt() and 255)/255f;5123->(b.getShort(offset+k*2).toInt() and 65535)/65535f;else->b.getFloat(offset+k*4)}
+                    }
                     val src=FloatArray(4);val dst=FloatArray(4);src[3]=1f
                     for(i in 0 until pos.count){
                         val off=pos.start+i*pos.stride
@@ -162,6 +223,29 @@ object VrmGeometry {
                         require(vi in 0 until pos.count)
                         val out=tris*9+(i%3)*3
                         verts.copyInto(positions,out,vi*3,vi*3+3)
+                        if(ns!=null&&canNormal){
+                            val no=ns.start+vi*ns.stride
+                            val x=b.getFloat(no);val y=b.getFloat(no+4);val z=b.getFloat(no+8)
+                            val flip=if(v0)-1f else 1f
+                            normals[out]=(normalMatrix[0]*x+normalMatrix[4]*y+normalMatrix[8]*z)*flip
+                            normals[out+1]=normalMatrix[1]*x+normalMatrix[5]*y+normalMatrix[9]*z
+                            normals[out+2]=(normalMatrix[2]*x+normalMatrix[6]*y+normalMatrix[10]*z)*flip
+                        }
+                        val wout=(tris*3+i%3)*4
+                        if(js!=null&&ws!=null&&skin!=null){
+                            var sum=0f
+                            val off=js.start+vi*js.stride
+                            for(k in 0..3){
+                                val ji=if(js.type==5121)b.get(off+k).toInt() and 255 else b.getShort(off+k*2).toInt() and 65535
+                                require(ji in 0 until skin.length())
+                                joints[wout+k]=nearest(skin.getInt(ji)).toByte()
+                                val wt=weightAt(ws,vi,k)
+                                require(wt.isFinite()&&wt>=0f)
+                                weights[wout+k]=wt;sum+=wt
+                            }
+                            if(sum>0.000001f)for(k in 0..3)weights[wout+k]/=sum
+                            else weights[wout]=1f
+                        }else weights[wout]=1f
                         if(i%3==2){colors[tris]=col;tris++}
                     }
                 }
@@ -188,6 +272,12 @@ object VrmGeometry {
             positions[i+1]=(positions[i+1]-minY)*scale
             positions[i+2]=(positions[i+2]-(minZ+maxZ)*.5f)*scale
         }
-        return Geometry(positions.copyOf(tris*9),colors.copyOf(tris))
+        for(i in 1 until boneNames.size){
+            pivots[i*3]=(pivots[i*3]-(minX+maxX)*.5f)*scale
+            pivots[i*3+1]=(pivots[i*3+1]-minY)*scale
+            pivots[i*3+2]=(pivots[i*3+2]-(minZ+maxZ)*.5f)*scale
+        }
+        val rig=if(boneNodes[1]>=0)HumanoidRig(pivots,boneParents) else null
+        return Geometry(positions.copyOf(tris*9),colors.copyOf(tris),normals.copyOf(tris*9),joints.copyOf(tris*12),weights.copyOf(tris*12),rig)
     }
 }
