@@ -1,0 +1,104 @@
+# v0.x GitHub Releases distribution design. Intentionally disabled.
+#
+# No stable update-signing key is configured yet, so this workflow must
+# not create a public release. The job below is guarded with `if: false`
+# and the workflow token is read-only.
+#
+# To enable later, after the signing arrangement is decided:
+#   1. Configure the signing key through repository secrets (never commit
+#      the key or log it), and switch the build to the signed variant.
+#   2. Change permissions to `contents: write`.
+#   3. Remove the `if: false` guard.
+#   4. Keep releases as draft prereleases and publish manually after
+#      checking the APK and its signing certificate.
+name: Android Release
+
+"on":
+  push:
+    tags:
+      - "v0.*.*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing v0.x tag to build a draft prerelease from"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Build and draft GitHub Release (disabled)
+    # Remove only after stable signing is configured; see header comment.
+    if: ${{ false }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+    steps:
+      - name: Check out release tag
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+          persist-credentials: false
+
+      - name: Validate tag and project
+        shell: bash
+        run: |
+          if [[ ! "$RELEASE_TAG" =~ ^v0\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error title=Invalid release tag::Expected a v0.x tag, got: $RELEASE_TAG"
+            exit 1
+          fi
+          if [[ ! -f settings.gradle.kts ]]; then
+            echo "::error title=Android project not present::settings.gradle.kts was not found; a release cannot be built yet."
+            exit 1
+          fi
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle 8.9
+        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        with:
+          gradle-version: "8.9"
+          cache-provider: basic
+          cache-read-only: true
+          dependency-graph: disabled
+          build-scan-publish: false
+          artifact-retention-days: 3
+
+      - name: Assemble, unit test, and lint
+        run: gradle --no-daemon :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
+
+      - name: Upload debug APK
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: vrm-habitat-release-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 3
+          compression-level: 0
+          overwrite: true
+
+      - name: Create draft prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          gh release create "$RELEASE_TAG"
+          app/build/outputs/apk/debug/app-debug.apk
+          --repo "$GITHUB_REPOSITORY"
+          --verify-tag
+          --draft
+          --prerelease
+          --latest=false
+          --generate-notes
+          --title "vrm-habitat $RELEASE_TAG"
+          --notes "v0.x pre-release. Confirm the signing certificate before publishing this draft."
