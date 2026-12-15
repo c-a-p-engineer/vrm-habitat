@@ -13,6 +13,8 @@ import kotlin.math.*
 class GpuScene {
     private var modelProgram=0
     private var bgProgram=0
+    private var contactProgram=0
+    private var modelRadius=.4f
     private var vbo=0
     private var bgVbo=0
     private var texture=0
@@ -67,6 +69,18 @@ class GpuScene {
               if(uHasImage==1){vec2 q=vec2((uv.x-0.5)*uCrop.x+0.5,1.0-uv.y*uCrop.y);c=texture2D(uImage,q).rgb;}
               if(uPreset!=2)c=mix(vec3(0.07,0.10,0.25),c,uLight);
               gl_FragColor=vec4(c,1.0);}""")
+        contactProgram=program(
+            """attribute vec2 aPos; varying vec2 uv; void main(){gl_Position=vec4(aPos,0.0,1.0);uv=aPos*0.5+0.5;}""",
+            """precision mediump float; varying vec2 uv; uniform vec2 uPoint; uniform float uAspect;
+            uniform float uStrength; uniform float uTime; uniform int uPress;
+            void main(){vec2 d=(uv-uPoint)*vec2(uAspect,1.0);
+              float r=length(d); float a;
+              if(uPress==1){vec2 q=d/vec2(0.045,0.075);
+                float r1=length(q-vec2(1.3,0.0));float r2=length(q+vec2(1.3,0.0));
+                a=0.18*max(1.0-smoothstep(0.45,1.0,r1),1.0-smoothstep(0.45,1.0,r2));}
+              else {float radius=0.022+0.045*fract(uTime*1.3);
+                a=(1.0-smoothstep(0.003,0.010,abs(r-radius)))*0.62;}
+              gl_FragColor=vec4(0.88,0.98,1.0,a*uStrength);}""")
         val ids=IntArray(2);glGenBuffers(2,ids,0);vbo=ids[0];bgVbo=ids[1]
         val q=buffer(8);q.put(floatArrayOf(-1f,-1f,1f,-1f,-1f,1f,1f,1f)).position(0)
         glBindBuffer(GL_ARRAY_BUFFER,bgVbo);glBufferData(GL_ARRAY_BUFFER,32,q,GL_STATIC_DRAW)
@@ -78,6 +92,8 @@ class GpuScene {
         rig=g?.rig
         if(g==null)return
         val a=g.xyz
+        modelRadius=.1f
+        for(i in a.indices step 3)modelRadius=max(modelRadius,sqrt(a[i]*a[i]+a[i+2]*a[i+2]))
         val b=buffer(g.triangleCount*60)
         for(i in 0 until g.triangleCount){
             val k=i*9
@@ -130,13 +146,20 @@ class GpuScene {
         if(vertices==0)return
         glEnable(GL_DEPTH_TEST);glDepthFunc(GL_LEQUAL);glUseProgram(modelProgram)
         val xRange=maxOf(1f,aspect);val yRange=xRange/aspect
-        Matrix.orthoM(p,0,-xRange,xRange,-yRange,yRange,-4f,4f)
+        val factor=HabitatSpace.perspectiveScale(pose.depth)
+        val distance=6f/factor
+        val near=.12f
+        Matrix.frustumM(p,0,-xRange*near/6f,xRange*near/6f,-yRange*near/6f,yRange*near/6f,near,40f)
         Matrix.setIdentityM(m,0)
         val layout=settings.layout()
         val size=min(xRange*1.46f,yRange*1.30f)*layout.scaleFactor()
-        Matrix.translateM(m,0,layout.centerX(pose.x)*xRange*2f,(1f-2f*layout.footY())*yRange+pose.jump*size,0f)
+        val projectedRadius=modelRadius*size*factor/(2f*xRange)
+        val cx=HabitatSpace.centerX(layout.centerX(pose.x),pose.edge,projectedRadius)
+        val foot=HabitatSpace.footY(layout.footY(),pose.depth,pose.lift)
+        Matrix.translateM(m,0,cx*xRange*2f/factor,(1f-2f*foot)*yRange/factor+pose.jump*size,-distance)
         Matrix.rotateM(m,0,pose.roll*180f/PI.toFloat(),0f,0f,1f)
-        Matrix.rotateM(m,0,pose.yaw*180f/PI.toFloat(),0f,1f,0f)
+        Matrix.rotateM(m,0,pose.yaw*180f/PI.toFloat()+if(rig==null)pose.gazeYaw else 0f,0f,1f,0f)
+        if(rig==null)Matrix.rotateM(m,0,pose.gazePitch*.35f,1f,0f,0f)
         Matrix.scaleM(m,0,size*pose.wide,size*pose.squash,size)
         Matrix.multiplyMM(mvp,0,p,0,m,0)
         glUniformMatrix4fv(glGetUniformLocation(modelProgram,"uMvp"),1,false,mvp,0)
@@ -144,18 +167,30 @@ class GpuScene {
         glUniform1i(glGetUniformLocation(modelProgram,"uStyle"),settings.style.ordinal)
         glUniform1f(glGetUniformLocation(modelProgram,"uLight"),light)
         glBindBuffer(GL_ARRAY_BUFFER,vbo)
-        glUniformMatrix4fv(glGetUniformLocation(modelProgram,"uBones[0]"),HumanoidRig.COUNT,false,rig?.palette(time,action)?:identityPalette,0)
+        glUniformMatrix4fv(glGetUniformLocation(modelProgram,"uBones[0]"),HumanoidRig.COUNT,false,rig?.palette(time,action,pose)?:identityPalette,0)
         val attrs=arrayOf("aPos","aNorm","aColor","aJoint","aWeight","aEmission").map{glGetAttribLocation(modelProgram,it)}
         val offsets=intArrayOf(0,12,24,36,52,68)
         for(i in attrs.indices){glEnableVertexAttribArray(attrs[i]);glVertexAttribPointer(attrs[i],if(i==3||i==4)4 else 3,GL_FLOAT,false,80,offsets[i])}
         glDrawArrays(GL_TRIANGLES,0,vertices)
         for(id in attrs)glDisableVertexAttribArray(id)
         glBindBuffer(GL_ARRAY_BUFFER,0);glDisable(GL_DEPTH_TEST)
+        if(pose.contact>.01f){
+            glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA)
+            glUseProgram(contactProgram);glBindBuffer(GL_ARRAY_BUFFER,bgVbo)
+            val attr=glGetAttribLocation(contactProgram,"aPos");glEnableVertexAttribArray(attr);glVertexAttribPointer(attr,2,GL_FLOAT,false,8,0)
+            glUniform2f(glGetUniformLocation(contactProgram,"uPoint"),(.5f+cx).coerceIn(.03f,.97f),(1f-foot+size*factor/(2f*yRange)*.66f).coerceIn(.07f,.93f))
+            glUniform1f(glGetUniformLocation(contactProgram,"uAspect"),aspect)
+            glUniform1f(glGetUniformLocation(contactProgram,"uStrength"),pose.contact)
+            glUniform1f(glGetUniformLocation(contactProgram,"uTime"),time)
+            glUniform1i(glGetUniformLocation(contactProgram,"uPress"),if(action==Action.PRESS)1 else 0)
+            glDrawArrays(GL_TRIANGLE_STRIP,0,4);glDisableVertexAttribArray(attr);glBindBuffer(GL_ARRAY_BUFFER,0);glDisable(GL_BLEND)
+        }
     }
     fun release(){
         if(vbo!=0)glDeleteBuffers(2,intArrayOf(vbo,bgVbo),0)
         if(texture!=0)glDeleteTextures(1,intArrayOf(texture),0)
         if(modelProgram!=0)glDeleteProgram(modelProgram)
         if(bgProgram!=0)glDeleteProgram(bgProgram)
+        if(contactProgram!=0)glDeleteProgram(contactProgram)
     }
 }
