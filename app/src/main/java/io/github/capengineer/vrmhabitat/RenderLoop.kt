@@ -1,0 +1,109 @@
+package io.github.capengineer.vrmhabitat
+
+import android.content.Context
+import android.opengl.EGL14.*
+import android.opengl.EGLConfig
+import android.opengl.EGLContext
+import android.opengl.EGLDisplay
+import android.opengl.EGLSurface
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.SystemClock
+import android.util.Log
+import android.view.Surface
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+
+/** Owns all EGL/GLES state on one render thread, shared by preview and wallpaper. */
+class RenderLoop(private val context:Context,private val onError:(String)->Unit={}){
+    private val thread=HandlerThread("HabitatGL").apply{start()}
+    private val handler=Handler(thread.looper)
+    private var display:EGLDisplay=EGL_NO_DISPLAY
+    private var eglContext:EGLContext=EGL_NO_CONTEXT
+    private var eglSurface:EGLSurface=EGL_NO_SURFACE
+    private var scene:GpuScene?=null
+    private var geometry:Geometry?=null
+    private var settings=SceneStore.read(context)
+    private var visible=false
+    private var width=0;private var height=0
+    private var action=Action.AUTO
+    private var actionStart=SystemClock.elapsedRealtime()
+    private var touch=-100000L
+    private var light=settings.light()
+    private var lightAt=0L
+    private var imageRevision=-1L
+    @Volatile private var closed=false
+    private val frame=Runnable{draw()}
+    private fun submit(block:()->Unit){if(!closed)handler.post{try{block()}catch(e:Exception){fail(e)}}}
+    private fun fail(e:Exception){Log.e("HabitatGL","Render failure",e);handler.removeCallbacks(frame);onError(e.message?:"GPU error");destroyEgl()}
+    fun surface(surface:Surface,w:Int,h:Int)=submit{
+        if(scene==null){
+            check(surface.isValid){"Surface unavailable"}
+            initEgl(surface)
+        }
+        width=w;height=h;schedule()
+    }
+    private fun initEgl(surface:Surface){
+        display=eglGetDisplay(EGL_DEFAULT_DISPLAY);check(display!=EGL_NO_DISPLAY)
+        check(eglInitialize(display,IntArray(2),0,IntArray(2),0))
+        val config=arrayOfNulls<EGLConfig>(1);val count=IntArray(1)
+        check(eglChooseConfig(display,intArrayOf(EGL_RENDERABLE_TYPE,EGL_OPENGL_ES2_BIT,EGL_SURFACE_TYPE,EGL_WINDOW_BIT,EGL_RED_SIZE,8,EGL_GREEN_SIZE,8,EGL_BLUE_SIZE,8,EGL_DEPTH_SIZE,16,EGL_NONE),0,config,0,1,count,0)&&count[0]>0)
+        eglContext=eglCreateContext(display,config[0],EGL_NO_CONTEXT,intArrayOf(EGL_CONTEXT_CLIENT_VERSION,2,EGL_NONE),0)
+        check(eglContext!=EGL_NO_CONTEXT)
+        eglSurface=eglCreateWindowSurface(display,config[0],surface,intArrayOf(EGL_NONE),0)
+        check(eglSurface!=EGL_NO_SURFACE&&eglMakeCurrent(display,eglSurface,eglSurface,eglContext))
+        eglSwapInterval(display,1)
+        scene=GpuScene().also{it.init();it.upload(geometry)}
+        imageRevision=-1;refreshImage()
+    }
+    fun model(g:Geometry?)=submit{geometry=g;scene?.upload(g);schedule()}
+    fun settings(s:SceneSettings)=submit{settings=s;light=s.light();lightAt=0;refreshImage();schedule()}
+    fun visible(v:Boolean)=submit{visible=v;schedule()}
+    fun action(a:Action)=submit{action=a;actionStart=SystemClock.elapsedRealtime();schedule()}
+    fun tap()=submit{touch=SystemClock.elapsedRealtime();schedule()}
+    private fun refreshImage(){
+        val sc=scene?:return
+        val r=if(settings.backdrop==Backdrop.CUSTOM)settings.revision else -2L
+        if(r==imageRevision)return
+        val bitmap=if(settings.backdrop==Backdrop.CUSTOM)SceneStore.bitmap(context) else null
+        try{sc.uploadImage(bitmap);imageRevision=r}finally{bitmap?.recycle()}
+    }
+    private fun schedule(){
+        handler.removeCallbacks(frame)
+        if(visible&&scene!=null&&!closed&&width>0&&height>0)handler.post(frame)
+    }
+    private fun draw(){
+        if(!visible||closed)return
+        val sc=scene?:return
+        val now=SystemClock.elapsedRealtime()
+        try{
+            if(now-lightAt>15000){light=settings.light();lightAt=now}
+            sc.draw(width,height,Behavior.pose((now-actionStart)/1000f,(now-touch)/1000f,action),settings,light)
+            check(eglSwapBuffers(display,eglSurface)){"EGL swap failed"}
+            if(visible&&!closed)handler.postDelayed(frame,(33-(SystemClock.elapsedRealtime()-now)).coerceAtLeast(5))
+        }catch(e:Exception){fail(e)}
+    }
+    private fun destroyEgl(){
+        handler.removeCallbacks(frame)
+        if(display!=EGL_NO_DISPLAY){
+            if(eglContext!=EGL_NO_CONTEXT&&eglSurface!=EGL_NO_SURFACE)scene?.release()
+            eglMakeCurrent(display,EGL_NO_SURFACE,EGL_NO_SURFACE,EGL_NO_CONTEXT)
+            if(eglSurface!=EGL_NO_SURFACE)eglDestroySurface(display,eglSurface)
+            if(eglContext!=EGL_NO_CONTEXT)eglDestroyContext(display,eglContext)
+            eglTerminate(display)
+        }
+        scene=null;display=EGL_NO_DISPLAY;eglContext=EGL_NO_CONTEXT;eglSurface=EGL_NO_SURFACE
+    }
+    fun detach(){
+        if(closed)return
+        val latch=CountDownLatch(1)
+        handler.post{try{destroyEgl()}finally{latch.countDown()}}
+        try{latch.await(1500,TimeUnit.MILLISECONDS)}catch(_:InterruptedException){Thread.currentThread().interrupt()}
+    }
+    fun close(){
+        if(closed)return
+        closed=true
+        handler.removeCallbacksAndMessages(null)
+        handler.post{try{destroyEgl();geometry=null}finally{thread.quitSafely()}}
+    }
+}

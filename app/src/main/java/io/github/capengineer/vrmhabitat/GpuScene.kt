@@ -1,0 +1,141 @@
+package io.github.capengineer.vrmhabitat
+
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.opengl.GLES20.*
+import android.opengl.GLUtils
+import android.opengl.Matrix
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import kotlin.math.*
+
+/** GLES2 flat geometry renderer. Mesh buffers are uploaded only on model changes. */
+class GpuScene {
+    private var modelProgram=0
+    private var bgProgram=0
+    private var vbo=0
+    private var bgVbo=0
+    private var texture=0
+    private var vertices=0
+    private var imageAspect=1f
+    private val m=FloatArray(16)
+    private val p=FloatArray(16)
+    private val mvp=FloatArray(16)
+    private fun shader(kind:Int,source:String):Int{
+        val id=glCreateShader(kind);glShaderSource(id,source);glCompileShader(id)
+        val result=IntArray(1);glGetShaderiv(id,GL_COMPILE_STATUS,result,0)
+        check(result[0]==GL_TRUE){glGetShaderInfoLog(id)}
+        return id
+    }
+    private fun program(v:String,f:String):Int{
+        val a=shader(GL_VERTEX_SHADER,v);val b=shader(GL_FRAGMENT_SHADER,f)
+        val id=glCreateProgram();glAttachShader(id,a);glAttachShader(id,b);glLinkProgram(id)
+        val ok=IntArray(1);glGetProgramiv(id,GL_LINK_STATUS,ok,0)
+        glDeleteShader(a);glDeleteShader(b);check(ok[0]==GL_TRUE){glGetProgramInfoLog(id)}
+        return id
+    }
+    private fun buffer(n:Int)=ByteBuffer.allocateDirect(n*4).order(ByteOrder.nativeOrder()).asFloatBuffer()
+    fun init(){
+        modelProgram=program(
+            """attribute vec3 aPos; attribute vec3 aNorm; attribute vec3 aColor;
+            uniform mat4 uMvp; uniform mat4 uModel;
+            varying vec3 vNorm; varying vec3 vColor;
+            void main(){gl_Position=uMvp*vec4(aPos,1.0);vNorm=(uModel*vec4(aNorm,0.0)).xyz;vColor=aColor;}""",
+            """precision mediump float; varying vec3 vNorm; varying vec3 vColor;
+            uniform int uStyle; uniform float uLight;
+            void main(){vec3 n=normalize(vNorm);if(!gl_FrontFacing)n=-n;
+              vec3 l=normalize(vec3(-0.45,0.85,0.65));float d=max(dot(n,l),0.0);
+              float s=0.55+0.45*d;vec3 c=vColor;
+              if(uStyle==0)s=0.64+0.36*step(0.45,d);
+              if(uStyle==2){s=0.48+0.52*d;c+=vec3(pow(max(dot(n,normalize(l+vec3(0.0,0.0,1.0))),0.0),20.0)*0.45);}
+              if(uStyle==3)s=1.0;
+              gl_FragColor=vec4(clamp(c*s*(0.65+0.35*uLight),0.0,1.0),1.0);}""")
+        bgProgram=program(
+            """attribute vec2 aPos; varying vec2 uv; void main(){gl_Position=vec4(aPos,0.0,1.0);uv=aPos*0.5+0.5;}""",
+            """precision mediump float; varying vec2 uv; uniform int uPreset; uniform float uLight;
+            uniform sampler2D uImage; uniform vec2 uCrop; uniform int uHasImage;
+            void main(){vec3 c=mix(vec3(0.98,0.94,0.78),vec3(0.62,0.88,0.92),uv.y);
+              if(uPreset==0){float ground=0.25+0.05*sin(uv.x*9.0);if(uv.y<ground)c=mix(vec3(0.37,0.69,0.50),vec3(0.67,0.85,0.59),uv.y/ground);}
+              if(uPreset==1){c=vec3(0.94,0.83,0.74);if(uv.y<0.25)c=mix(vec3(0.48,0.30,0.21),vec3(0.74,0.57,0.39),uv.y*4.0);else if(uv.x>0.60&&uv.x<0.89&&uv.y>0.58&&uv.y<0.83)c=vec3(0.61,0.82,0.92);}
+              if(uPreset==2){c=mix(vec3(0.20,0.11,0.34),vec3(0.03,0.05,0.16),uv.y);vec2 cell=floor(uv*vec2(47.0,73.0));float h=fract(sin(dot(cell,vec2(127.1,311.7)))*43758.54);if(h>0.96&&length(fract(uv*vec2(47.0,73.0))-0.5)<0.10)c=vec3(0.96,0.94,0.83);}
+              if(uPreset==3){c=mix(vec3(1.0,0.65,0.34),vec3(0.43,0.38,0.74),uv.y);if(uv.y<0.23)c=vec3(0.38,0.31,0.42);}
+              if(uPreset==4&&uHasImage==1){vec2 q=(vec2(uv.x,1.0-uv.y)-0.5)*uCrop+0.5;c=texture2D(uImage,q).rgb;}
+              if(uPreset!=2)c=mix(vec3(0.07,0.10,0.25),c,uLight);
+              gl_FragColor=vec4(c,1.0);}""")
+        val ids=IntArray(2);glGenBuffers(2,ids,0);vbo=ids[0];bgVbo=ids[1]
+        val q=buffer(8);q.put(floatArrayOf(-1f,-1f,1f,-1f,-1f,1f,1f,1f)).position(0)
+        glBindBuffer(GL_ARRAY_BUFFER,bgVbo);glBufferData(GL_ARRAY_BUFFER,32,q,GL_STATIC_DRAW)
+        glBindBuffer(GL_ARRAY_BUFFER,0)
+        glDisable(GL_CULL_FACE)
+    }
+    fun upload(g:Geometry?){
+        vertices=0
+        if(g==null)return
+        val a=g.xyz
+        val b=buffer(g.triangleCount*27)
+        for(i in 0 until g.triangleCount){
+            val k=i*9
+            val ux=a[k+3]-a[k];val uy=a[k+4]-a[k+1];val uz=a[k+5]-a[k+2]
+            val vx=a[k+6]-a[k];val vy=a[k+7]-a[k+1];val vz=a[k+8]-a[k+2]
+            val x=uy*vz-uz*vy;val y=uz*vx-ux*vz;val z=ux*vy-uy*vx
+            val len=sqrt(x*x+y*y+z*z).coerceAtLeast(1e-12f)
+            val col=g.colors[i]
+            for(j in 0..2){b.put(a[k+j*3]);b.put(a[k+j*3+1]);b.put(a[k+j*3+2]);b.put(x/len);b.put(y/len);b.put(z/len);b.put(Color.red(col)/255f);b.put(Color.green(col)/255f);b.put(Color.blue(col)/255f)}
+        }
+        b.position(0);glBindBuffer(GL_ARRAY_BUFFER,vbo);glBufferData(GL_ARRAY_BUFFER,b.capacity()*4,b,GL_STATIC_DRAW)
+        glBindBuffer(GL_ARRAY_BUFFER,0)
+        check(glGetError()==GL_NO_ERROR){"GPU model upload failed"}
+        vertices=g.triangleCount*3
+    }
+    fun uploadImage(bitmap:Bitmap?){
+        if(texture!=0){glDeleteTextures(1,intArrayOf(texture),0);texture=0}
+        if(bitmap==null)return
+        val ids=IntArray(1);glGenTextures(1,ids,0);texture=ids[0]
+        imageAspect=bitmap.width.toFloat()/bitmap.height
+        glBindTexture(GL_TEXTURE_2D,texture)
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR)
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE)
+        GLUtils.texImage2D(GL_TEXTURE_2D,0,bitmap,0);glBindTexture(GL_TEXTURE_2D,0)
+    }
+    fun draw(w:Int,h:Int,pose:Pose,settings:SceneSettings,light:Float){
+        if(w<1||h<1)return
+        val aspect=w.toFloat()/h
+        glViewport(0,0,w,h);glClearColor(0f,0f,0f,1f);glClear(GL_COLOR_BUFFER_BIT or GL_DEPTH_BUFFER_BIT)
+        glDisable(GL_DEPTH_TEST);glUseProgram(bgProgram);glBindBuffer(GL_ARRAY_BUFFER,bgVbo)
+        val a=glGetAttribLocation(bgProgram,"aPos");glEnableVertexAttribArray(a);glVertexAttribPointer(a,2,GL_FLOAT,false,8,0)
+        glUniform1i(glGetUniformLocation(bgProgram,"uPreset"),settings.backdrop.ordinal)
+        glUniform1f(glGetUniformLocation(bgProgram,"uLight"),light)
+        glUniform1i(glGetUniformLocation(bgProgram,"uHasImage"),if(texture!=0)1 else 0)
+        glActiveTexture(GL_TEXTURE0);glBindTexture(GL_TEXTURE_2D,texture);glUniform1i(glGetUniformLocation(bgProgram,"uImage"),0)
+        val cropX=min(1f,aspect/imageAspect);val cropY=min(1f,imageAspect/aspect)
+        glUniform2f(glGetUniformLocation(bgProgram,"uCrop"),cropX,cropY)
+        glDrawArrays(GL_TRIANGLE_STRIP,0,4);glDisableVertexAttribArray(a)
+        if(vertices==0)return
+        glEnable(GL_DEPTH_TEST);glDepthFunc(GL_LEQUAL);glUseProgram(modelProgram)
+        val xRange=maxOf(1f,aspect);val yRange=xRange/aspect
+        Matrix.orthoM(p,0,-xRange,xRange,-yRange,yRange,-4f,4f)
+        Matrix.setIdentityM(m,0)
+        val size=min(1.12f,yRange*1.03f)
+        Matrix.translateM(m,0,pose.x*xRange*1.7f,-yRange*.66f+pose.jump*size,0f)
+        Matrix.rotateM(m,0,pose.roll*180f/PI.toFloat(),0f,0f,1f)
+        Matrix.rotateM(m,0,pose.yaw*180f/PI.toFloat(),0f,1f,0f)
+        Matrix.scaleM(m,0,size*pose.wide,size*pose.squash,size)
+        Matrix.multiplyMM(mvp,0,p,0,m,0)
+        glUniformMatrix4fv(glGetUniformLocation(modelProgram,"uMvp"),1,false,mvp,0)
+        glUniformMatrix4fv(glGetUniformLocation(modelProgram,"uModel"),1,false,m,0)
+        glUniform1i(glGetUniformLocation(modelProgram,"uStyle"),settings.style.ordinal)
+        glUniform1f(glGetUniformLocation(modelProgram,"uLight"),light)
+        glBindBuffer(GL_ARRAY_BUFFER,vbo)
+        val attrs=arrayOf("aPos","aNorm","aColor").map{glGetAttribLocation(modelProgram,it)}
+        for(i in attrs.indices){glEnableVertexAttribArray(attrs[i]);glVertexAttribPointer(attrs[i],3,GL_FLOAT,false,36,i*12)}
+        glDrawArrays(GL_TRIANGLES,0,vertices)
+        for(id in attrs)glDisableVertexAttribArray(id)
+        glBindBuffer(GL_ARRAY_BUFFER,0);glDisable(GL_DEPTH_TEST)
+    }
+    fun release(){
+        if(vbo!=0)glDeleteBuffers(2,intArrayOf(vbo,bgVbo),0)
+        if(texture!=0)glDeleteTextures(1,intArrayOf(texture),0)
+        if(modelProgram!=0)glDeleteProgram(modelProgram)
+        if(bgProgram!=0)glDeleteProgram(bgProgram)
+    }
+}

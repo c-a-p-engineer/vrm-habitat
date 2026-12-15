@@ -1,19 +1,8 @@
 # Product requirements
-## Goal
-Android users choose a VRM and watch the character live and play on their home screen without cloud services. An observational sandbox, not a chatbot.
-
-## Scope
-- P0: local import (VRM 0.x and 1.0), 3D rendering, live wallpaper preview and selection, autonomous idle/wander/rest.
-- P1: full materials, skeletal motion, touch reaction, VRMA, facial expressions, secondary motion, furniture and toys.
-- P2: time-of-day, persistence, multiple characters, optional behavior profiles.
-- Non-goals: LLM/TTS, overlay over other apps, AOD, online accounts, remote telemetry, Play Store deployment.
-
-## v0.1.0 experimental acceptance
-- Install an APK, launch, and select local low-poly sample VRM.
-- Render geometry with flat colors; root moves, bounces, rests and reacts to taps. No claim of full VRM fidelity.
-- Reject malformed/unsupported or oversized inputs without replacing the previous valid model; no network or broad storage permission.
-- Apply wallpaper using Android system confirmation; stop draw scheduling when hidden/surface destroyed.
-- Build, JVM tests, lint, and device smoke check. Device smoke is pending and must be identified in the release.
-- Public prerelease only with verified APK signing and explicit limitations.
-
-Original low-poly mascot, slime and anthropomorphic dog fixtures are not bundled. General humanoid rendering and physically correct four-legged animation are future work.
+Offline Android VRM home-screen observational sandbox. No LLM/TTS, online account, telemetry or overlay.
+## Development preview v0.2.0
+Import up to 64 MiB/250k triangles/250k vertices, progress and actionable failures; preserve prior model on invalid import.
+GPU flat-geometry preview, 8 root-transform actions with automatic cycle and manual preview control, four backgrounds/custom image, optional time lighting, four shader styles. Apply via Android wallpaper confirmation and pause frames when hidden.
+Acceptance: CI build, tests, lint; device check of import, rendering, wallpaper lifecycle, settings and motion, GPU performance and memory. Do not claim full VRM compatibility until skinning, textures, MToon and animation are verified.
+Future: bone actions, VRMA, spring bones, objects, multiple VRMs, richer simulation.
+Original sample fixtures only; user-supplied VRM is not redistributed.
