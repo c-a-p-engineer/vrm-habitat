@@ -2,7 +2,7 @@ package io.github.capengineer.vrmhabitat
 
 import kotlin.math.*
 
-enum class Action { AUTO, IDLE, WANDER, JUMP, SPIN, DANCE, SLEEP, STRETCH, CHEER, EXPLORE, APPROACH, PEEK, ESCAPE, KNOCK, PRESS, LOOK }
+enum class Action { AUTO, IDLE, WANDER, JUMP, SPIN, DANCE, SLEEP, STRETCH, CHEER, EXPLORE, APPROACH, PEEK, ESCAPE, KNOCK, PRESS, LOOK, PLAY }
 data class Pose(val x:Float,val yaw:Float,val jump:Float,val squash:Float,val roll:Float=0f,val wide:Float=1f,
     val depth:Float=0f,val edge:Float=0f,val lift:Float=0f,val gazeYaw:Float=0f,val gazePitch:Float=0f,val contact:Float=0f,val blend:Float=1f)
 object Behavior {

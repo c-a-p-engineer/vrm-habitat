@@ -35,6 +35,11 @@ class HumanoidRig(private val pivots:FloatArray,private val parents:IntArray){
         for(i in 1 until COUNT)solve(i)
         return matrices
     }
+    fun handPosition(palette:FloatArray):FloatArray{
+        val i=NAMES.indexOf("rightHand")
+        val rest=floatArrayOf(pivots[i*3],pivots[i*3+1],pivots[i*3+2],1f)
+        return FloatArray(4).also{Matrix.multiplyMV(it,0,palette,i*16,rest,0)}
+    }
     companion object{
         val NAMES=listOf("_identity","hips","spine","chest","neck","head","leftShoulder","leftUpperArm","leftLowerArm","leftHand","rightShoulder","rightUpperArm","rightLowerArm","rightHand","leftUpperLeg","leftLowerLeg","leftFoot","rightUpperLeg","rightLowerLeg","rightFoot","leftToes","rightToes")
         const val COUNT=22
@@ -87,6 +92,13 @@ object JointMotion{
                 bone.endsWith("UpperLeg")->x=35f*wave
                 bone.endsWith("LowerLeg")->x=45f*abs(wave)
                 bone=="head"->x=-9f
+            }
+            Action.PLAY -> when{
+                bone=="rightUpperArm"->{x=-42f;z=32f}
+                bone=="rightLowerArm"->x=-48f
+                bone=="leftUpperArm"->{x=-19f;z=-16f}
+                bone=="head"->x=12f
+                bone=="chest"->x=8f
             }
             Action.LOOK -> if(bone=="head")z=8f*sin(t*1.8f)
             Action.SPIN -> if(bone.endsWith("UpperArm"))z=s*28f
