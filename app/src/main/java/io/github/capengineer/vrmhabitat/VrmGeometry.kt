@@ -15,11 +15,11 @@ data class Geometry(val xyz: FloatArray, val colors: IntArray) {
 
 /** Bounded static glTF geometry subset. Not a full VRM validator or skeletal renderer. */
 object VrmGeometry {
-    const val MAX_TRIANGLES = 24000
-    private const val MAX_VERTICES = 120000
+    const val MAX_TRIANGLES = 250000
+    const val MAX_VERTICES = 250000
     private const val MAX_NODES = 4096
 
-    fun readBytes(input: InputStream): ByteArray {
+    fun readBytes(input: InputStream, progress: (Int) -> Unit = {}): ByteArray {
         val header = ByteArray(12)
         var n = 0
         while (n < 12) {
@@ -27,16 +27,23 @@ object VrmGeometry {
             require(b > 0)
             n += b
         }
-        val size = GlbHeader.declaredLength(header.inputStream())?.toInt() ?: error("GLB header")
+        val raw = ByteBuffer.wrap(header).order(ByteOrder.LITTLE_ENDIAN)
+        require(raw.int == 0x46546c67 && raw.int == 2) { "GLB 2.0 header required" }
+        val declaredSize = raw.int.toLong() and 0xffffffffL
+        require(declaredSize <= GlbHeader.MAX_DECLARED_BYTES) { "File exceeds 64 MiB" }
+        val size = GlbHeader.declaredLength(header.inputStream())?.toInt() ?: error("Invalid GLB length")
         val all = ByteArray(size)
         header.copyInto(all)
         n = 12
+        var last = -1
         while (n < size) {
             val b = input.read(all, n, size - n)
-            require(b > 0)
+            require(b > 0) { "Truncated GLB data" }
             n += b
+            val percent = (n.toLong()*100/size).toInt()
+            if(percent != last){last=percent;progress(percent)}
         }
-        require(input.read() == -1)
+        require(input.read() == -1) { "Extra bytes after declared GLB length" }
         return all
     }
 
@@ -53,7 +60,7 @@ object VrmGeometry {
         require(b.getInt(binHeader + 4) == 0x004e4942)
         val binStart = binHeader + 8
         val ext = root.getJSONObject("extensions")
-        require(ext.has("VRMC_vrm") || ext.has("VRM"))
+        require(ext.has("VRMC_vrm") || ext.has("VRM")) { "VRM 0.x or 1.0 extension required" }
         val v0 = !ext.has("VRMC_vrm")
         val buffers = root.getJSONArray("buffers")
         require(buffers.length() == 1 && !buffers.getJSONObject(0).has("uri"))
@@ -74,7 +81,7 @@ object VrmGeometry {
         data class Span(val start: Int, val stride: Int, val count: Int, val type: Int)
         fun span(index: Int, shape: String, width: Int, allowed: Set<Int>): Span {
             val a = access.getJSONObject(index)
-            require(!a.has("sparse") && a.getString("type") == shape)
+            require(!a.has("sparse") && a.getString("type") == shape) { "Unsupported accessor (sparse or wrong type)" }
             val component = a.getInt("componentType")
             require(component in allowed)
             val size = when(component) { 5121 -> 1; 5123 -> 2; else -> 4 }
@@ -87,13 +94,13 @@ object VrmGeometry {
             val element = size * width
             val stride = v.optInt("byteStride",element)
             require(vo >= 0 && vl >= 0 && vo.toLong()+vl <= declared)
-            require(ao >= 0 && count in 1..MAX_VERTICES && stride >= element && stride <= 252)
+            require(ao >= 0 && count in 1..(if(shape=="SCALAR") MAX_TRIANGLES*3 else MAX_VERTICES) && stride >= element && stride <= 252)
             require(ao.toLong() + (count-1L)*stride + element <= vl)
             return Span(binStart+vo+ao,stride,count,component)
         }
         fun color(index: Int): Int {
             val a = materials.optJSONObject(index)?.optJSONObject("pbrMetallicRoughness")?.optJSONArray("baseColorFactor")
-            fun channel(i: Int) = ((a?.optDouble(i,0.85) ?: 0.85).coerceIn(0.0,1.0).pow(1.0/2.2)*255).toInt()
+            fun channel(i: Int) = ((a?.optDouble(i,1.0) ?: 1.0).coerceIn(0.0,1.0).pow(1.0/2.2)*255).toInt()
             return Color.rgb(channel(0),channel(1),channel(2))
         }
         fun identity() = FloatArray(16).also { Matrix.setIdentityM(it,0) }
@@ -126,11 +133,11 @@ object VrmGeometry {
                 val ps=meshes.getJSONObject(node.getInt("mesh")).getJSONArray("primitives")
                 for(p in 0 until ps.length()){
                     val prim=ps.getJSONObject(p)
-                    require(prim.optInt("mode",4)==4)
+                    require(prim.optInt("mode",4)==4) { "Only triangle primitives supported" }
                     val attr=prim.getJSONObject("attributes")
                     val pos=span(attr.getInt("POSITION"),"VEC3",3,setOf(5126))
                     processedVertices += pos.count
-                    require(processedVertices <= MAX_VERTICES)
+                    require(processedVertices <= MAX_VERTICES) { "Vertex limit exceeded: $processedVertices / $MAX_VERTICES" }
                     val verts=FloatArray(pos.count*3)
                     val src=FloatArray(4);val dst=FloatArray(4);src[3]=1f
                     for(i in 0 until pos.count){
@@ -144,7 +151,8 @@ object VrmGeometry {
                     }
                     val ids=if(prim.has("indices")) span(prim.getInt("indices"),"SCALAR",1,setOf(5121,5123,5125)) else null
                     val count=ids?.count ?: pos.count
-                    require(count%3==0 && tris+count/3<=MAX_TRIANGLES)
+                    require(count%3==0) { "Invalid triangle index count" }
+                    require(tris+count/3<=MAX_TRIANGLES) { "Triangle limit exceeded: ${tris+count/3} / $MAX_TRIANGLES" }
                     val col=color(prim.optInt("material",-1))
                     for(i in 0 until count){
                         val vi=if(ids==null)i else {
