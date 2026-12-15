@@ -57,13 +57,28 @@ jobs:
         with:
           gradle-version: "8.9"
           cache-provider: basic
+          cache-read-only: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
           dependency-graph: disabled
           build-scan-publish: false
           artifact-retention-days: 3
 
       - name: Assemble, unit test, and lint
         if: steps.project.outputs.present == 'true'
-        run: gradle --no-daemon :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
+        shell: bash
+        run: |
+          set -euo pipefail
+          tasks=(:app:assembleDebug :app:testDebugUnitTest :app:lintDebug)
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          if gradle --no-daemon --build-cache --offline "${tasks[@]}" 2>&1 | tee "$log"; then
+            echo "::notice::Offline build succeeded."
+          elif grep -Eiq 'No cached (version|resource).*available for offline mode|not available for offline mode|No cached version of .* available|Plugin Repositories [(]could not resolve plugin artifact' "$log"; then
+            echo "::notice::Required dependency is not cached; retrying with repository access."
+            gradle --no-daemon --build-cache "${tasks[@]}"
+          else
+            echo "::error::Offline build failed for a reason other than a missing cached dependency."
+            exit 1
+          fi
 
       - name: Upload debug APK
         if: steps.project.outputs.present == 'true'

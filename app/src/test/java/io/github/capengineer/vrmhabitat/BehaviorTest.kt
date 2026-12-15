@@ -10,5 +10,12 @@ class BehaviorTest{
     @Test fun idleStaysStill(){val p=Behavior.pose(15f,10f,Action.IDLE);assertEquals(0f,p.x,0f);assertEquals(0f,p.jump,0f)}
     @Test fun deterministic(){assertEquals(Behavior.pose(3f,10f),Behavior.pose(3f,10f))}
     @Test fun distinctActions(){val poses=Action.entries.filter{it!=Action.AUTO}.map{Behavior.pose(2f,10f,it)};assertTrue(poses.toSet().size>=7)}
-    @Test fun sleepLow(){assertTrue(Behavior.pose(2f,10f,Action.SLEEP).squash<.7f)}
+    @Test fun sleepUsesJointsRatherThanSevereSquash(){
+        val p=Behavior.pose(2f,10f,Action.SLEEP)
+        assertTrue(p.squash in .90f..1f)
+        assertEquals(0f,p.jump,0f)
+        assertEquals(0f,p.x,0f)
+        assertTrue(JointMotion.rotation("leftLowerLeg",2f,Action.SLEEP)[0]>=30f)
+        assertTrue(JointMotion.rotation("head",2f,Action.SLEEP)[0]>=10f)
+    }
 }
