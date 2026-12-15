@@ -1,0 +1,11 @@
+<resources>
+    <string name="app_name">VRM Habitat</string>
+    <string name="headline">A little world for your character.</string>
+    <string name="scaffold_note">Development preview: select a file to check its GLB header. VRM rendering and wallpaper support are not yet available.</string>
+    <string name="choose_model">Choose a local VRM file</string>
+    <string name="no_model">No file inspected.</string>
+    <string name="checking">Checking file header…</string>
+    <string name="header_ok">GLB 2.0 header detected. Declared size: %1$d bytes. VRM extension and complete file have not been validated.</string>
+    <string name="header_bad">Unsupported or malformed GLB header.</string>
+    <string name="read_error">Could not open or read the file.</string>
+</resources>
