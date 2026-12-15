@@ -6,7 +6,7 @@ import android.content.ComponentName
 import android.content.Intent
 import android.content.res.ColorStateList
 import android.graphics.Color
-import android.graphics.drawable.BitmapDrawable
+import android.graphics.Bitmap
 import java.util.Locale
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -34,6 +34,7 @@ class MainActivity : Activity() {
     private var action=Action.AUTO
     private var busy=false
     private var hasModel=false
+    private val thumbnails=mutableMapOf<Backdrop,Bitmap?>()
     private val ink=0xffeef2ff.toInt()
     private val muted=0xffabb8d0.toInt()
     private val base=0xff101827.toInt()
@@ -82,9 +83,13 @@ class MainActivity : Activity() {
             v.setPadding(insets.systemWindowInsetLeft,insets.systemWindowInsetTop,insets.systemWindowInsetRight,insets.systemWindowInsetBottom)
             insets
         }
-        val scroll=ScrollView(this).apply{isFillViewport=true;clipToPadding=false}
-        val content=column().apply{setPadding(dp(18),dp(14),dp(18),dp(18))}
-        scroll.addView(content);shell.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
+        val pinned=resources.configuration.screenHeightDp>=700 && resources.configuration.fontScale<=1.25f
+        val content=column().apply{setPadding(dp(18),dp(10),dp(18),dp(10))}
+        if(pinned)shell.addView(content,LinearLayout.LayoutParams(-1,0,1f))
+        else {
+            val scroll=ScrollView(this).apply{isFillViewport=true;clipToPadding=false}
+            scroll.addView(content);shell.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
+        }
         val header=line()
         val title=column();label(title,"VRM HABITAT",22f,ink,true);label(title,words("小さな住人、あなただけの世界","A little world of your own"),12f,muted)
         header.addView(title,LinearLayout.LayoutParams(0,-2,1f))
@@ -103,7 +108,7 @@ class MainActivity : Activity() {
             override fun surfaceChanged(h:SurfaceHolder,f:Int,w:Int,he:Int){render.surface(h.surface,w,he)}
             override fun surfaceDestroyed(h:SurfaceHolder){render.detach()}
         })
-        val previewHeight=(resources.displayMetrics.heightPixels/resources.displayMetrics.density*.37f).toInt().coerceIn(230,390)
+        val previewHeight=if(pinned)(resources.configuration.screenHeightDp*.30f).toInt().coerceIn(200,300) else 240
         card.addView(preview,LinearLayout.LayoutParams(-1,dp(previewHeight)))
         gap(card,10)
         status=label(card,words("VRMを選んで、住人を迎えよう","Choose a VRM to welcome your character"),13f,muted).apply{accessibilityLiveRegion=View.ACCESSIBILITY_LIVE_REGION_POLITE}
@@ -114,7 +119,10 @@ class MainActivity : Activity() {
         tabs=names.mapIndexed{i,n->control(n,i==0){switchTab(i)}.also{tabRow.addView(it,LinearLayout.LayoutParams(0,dp(48),1f).apply{marginEnd=if(i==names.lastIndex)0 else dp(6)})}}
         content.addView(tabRow);gap(content,10)
         section=column().apply{background=rounded(panel,18);setPadding(dp(14),dp(14),dp(14),dp(14))}
-        content.addView(section)
+        if(pinned){
+            val settingsScroll=ScrollView(this).apply{isFillViewport=true;addView(section)}
+            content.addView(settingsScroll,LinearLayout.LayoutParams(-1,0,1f))
+        }else content.addView(section)
         image=Button(this)
         switchTab(0)
         val footer=column().apply{setPadding(dp(18),dp(10),dp(18),dp(12));setBackgroundColor(base)}
@@ -147,7 +155,7 @@ class MainActivity : Activity() {
             }
             2->{
                 label(section,words("サイズと位置","Size and position"),17f,ink,true);gap(section,5)
-                label(section,words("壁紙とプレビューにすぐ反映されます。","Changes apply to preview and wallpaper."),13f,muted);gap(section,12)
+                label(section,words("プレビューで確認しながら調整。壁紙にも設定が引き継がれます。","Adjust in preview; settings carry over to your wallpaper."),13f,muted);gap(section,12)
                 slider(words("大きさ","Size"),50,180,(scene.modelScale*100).toInt(),{v->String.format(Locale.ROOT,"%.2f×",v/100f)}){v->update(scene.copy(modelScale=v/100f))}
                 slider(words("左右位置","Horizontal"),-20,20,(scene.modelX*100).toInt(),{v->"%+d%%".format(Locale.ROOT,v)}){v->update(scene.copy(modelX=v/100f))}
                 slider(words("上下位置","Vertical"),-15,15,(scene.modelY*100).toInt(),{v->"%+d%%".format(Locale.ROOT,v)}){v->update(scene.copy(modelY=v/100f))}
@@ -177,11 +185,11 @@ class MainActivity : Activity() {
                     setOnClickListener{update(scene.copy(backdrop=b));switchTab(1)}
                 }
                 val iv=ImageView(this).apply{
-                    scaleType=ImageView.ScaleType.CENTER_CROP
-                    setImageBitmap(SceneStore.bitmap(this@MainActivity,b,4))
+                    scaleType=ImageView.ScaleType.FIT_CENTER
+                    setImageBitmap(thumbnails.getOrPut(b){SceneStore.bitmap(this@MainActivity,b,4)})
                     importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
                 }
-                card.addView(iv,LinearLayout.LayoutParams(-1,dp(116)))
+                card.addView(iv,LinearLayout.LayoutParams(-1,dp(132)))
                 card.addView(txt(labels[i]+if(selected)"  ✓"else "",13f,if(selected)onAccent else ink,true).apply{gravity=Gravity.CENTER;setPadding(0,dp(6),0,0)})
                 row.addView(card,LinearLayout.LayoutParams(0,-2,1f).apply{marginEnd=if(i%2==0)dp(8) else 0;bottomMargin=dp(8)})
             }
