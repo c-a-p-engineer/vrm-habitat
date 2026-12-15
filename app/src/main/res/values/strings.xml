@@ -1,0 +1,13 @@
+<resources>
+    <string name="app_name">VRM Habitat</string>
+    <string name="headline">A little world for your character.</string>
+    <string name="scaffold_note">v0.1.0 preview • Simple low-poly VRM geometry, autonomous wandering and bouncing. Textures, MToon, facial and skeletal animations are not supported yet.</string>
+    <string name="choose_model">Choose a local VRM file</string>
+    <string name="apply_wallpaper">Preview / set live wallpaper</string>
+    <string name="no_model">Choose a VRM to begin.</string>
+    <string name="checking">Reading and validating the model…</string>
+    <string name="header_ok">Model ready: %1$d triangles. Flat colors only.</string>
+    <string name="header_bad">Unsupported or malformed VRM, or model exceeds the preview limits.</string>
+    <string name="read_error">Could not open or read the file.</string>
+    <string name="wallpaper_error">Live wallpaper preview is unavailable on this device.</string>
+</resources>

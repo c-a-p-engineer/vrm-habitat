@@ -1,0 +1,13 @@
+<resources>
+    <string name="app_name">VRM Habitat</string>
+    <string name="headline">あなたのキャラクターの、小さな世界。</string>
+    <string name="scaffold_note">v0.1.0 試験版：軽量VRMの形状・単色表示・散歩・ジャンプ。テクスチャ、MToon、表情、骨格アニメーションは未対応です。</string>
+    <string name="choose_model">VRMファイルを選択</string>
+    <string name="apply_wallpaper">ライブ壁紙をプレビュー・設定</string>
+    <string name="no_model">VRMを選択してください。</string>
+    <string name="checking">モデルを読み込み中…</string>
+    <string name="header_ok">読み込み完了：三角形 %1$d 個。単色表示です。</string>
+    <string name="header_bad">未対応・破損したVRM、または試験版の上限を超えるモデルです。</string>
+    <string name="read_error">ファイルを開けないか、読み込めませんでした。</string>
+    <string name="wallpaper_error">この端末ではライブ壁紙のプレビューを開けません。</string>
+</resources>
