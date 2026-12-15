@@ -56,12 +56,35 @@ class GpuScene {
             """precision mediump float; varying vec3 vNorm; varying vec3 vColor; varying vec3 vEmission;
             uniform int uStyle; uniform float uLight;
             void main(){vec3 n=normalize(vNorm);if(!gl_FrontFacing)n=-n;
-              vec3 l=normalize(vec3(-0.15,0.40,1.0));float d=max(dot(n,l),0.0);float fill=max(abs(n.z),0.0);
-              float s=0.82+0.12*d+0.06*fill;vec3 c=vColor;
-              if(uStyle==0)s=0.88+0.07*smoothstep(0.15,0.65,d)+0.05*fill;
-              if(uStyle==2){s=0.78+0.22*d;c+=vec3(pow(max(dot(n,normalize(l+vec3(0.0,0.0,1.0))),0.0),20.0)*0.45);}
-              if(uStyle==3)s=1.0;
-              vec3 linear=pow(clamp(c,0.0,1.0),vec3(2.2))*s*(0.86+0.14*uLight)+pow(clamp(vEmission,0.0,1.0),vec3(2.2));
+              vec3 c=clamp(vColor,0.0,1.0);
+              vec3 base=pow(c,vec3(2.2));
+              vec3 l=normalize(vec3(-0.55,0.65,0.85));
+              float ndl=max(dot(n,l),0.0);
+              float front=clamp(n.z,0.0,1.0);
+              vec3 shaded=base;
+              if(uStyle==0){
+                // Clearly separated cel bands, cool shadows, warm highlights.
+                float b1=smoothstep(0.27,0.31,ndl);
+                float b2=smoothstep(0.69,0.73,ndl);
+                vec3 shade=mix(vec3(0.42,0.47,0.65),vec3(0.74,0.78,0.91),b1);
+                shade=mix(shade,vec3(1.09,1.03,0.96),b2);
+                shaded=base*shade*(0.92+0.08*front);
+              }else if(uStyle==1){
+                // Diffuse matte: continuous broad shading, muted pigments, no specular.
+                float grey=dot(c,vec3(0.2126,0.7152,0.0722));
+                vec3 matte=pow(mix(c,vec3(grey),0.20),vec3(2.2));
+                float diffuse=0.34+0.62*ndl+0.16*front;
+                shaded=matte*diffuse*vec3(0.96,0.99,1.04);
+              }else if(uStyle==2){
+                // Gloss: a narrow specular highlight and a soft rim on the same diffuse base.
+                vec3 h=normalize(l+vec3(0.0,0.0,1.0));
+                float spec=pow(max(dot(n,h),0.0),26.0);
+                float rim=pow(1.0-front,3.0);
+                shaded=base*(0.58+0.42*ndl)+vec3(0.68*spec+0.07*rim);
+              }
+              // Flat is genuinely unlit: original material color, no directional shading.
+              float exposure=uStyle==3?1.0:(0.84+0.16*uLight);
+              vec3 linear=shaded*exposure+pow(clamp(vEmission,0.0,1.0),vec3(2.2));
               gl_FragColor=vec4(pow(clamp(linear,0.0,1.0),vec3(1.0/2.2)),1.0);}""")
         bgProgram=program(
             """attribute vec2 aPos; varying vec2 uv; void main(){gl_Position=vec4(aPos,0.0,1.0);uv=aPos*0.5+0.5;}""",
