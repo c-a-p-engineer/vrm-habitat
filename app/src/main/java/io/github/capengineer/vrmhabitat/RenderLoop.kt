@@ -31,7 +31,7 @@ class RenderLoop(private val context:Context,private val onError:(String)->Unit=
     private var touch=-100000L
     private var light=settings.light()
     private var lightAt=0L
-    private var imageRevision=-1L
+    private var imageKey:String?=null
     @Volatile private var closed=false
     private val frame=Runnable{draw()}
     private fun submit(block:()->Unit){if(!closed)handler.post{try{block()}catch(e:Exception){fail(e)}}}
@@ -54,7 +54,7 @@ class RenderLoop(private val context:Context,private val onError:(String)->Unit=
         check(eglSurface!=EGL_NO_SURFACE&&eglMakeCurrent(display,eglSurface,eglSurface,eglContext))
         eglSwapInterval(display,1)
         scene=GpuScene().also{it.init();it.upload(geometry)}
-        imageRevision=-1;refreshImage()
+        imageKey=null;refreshImage()
     }
     fun model(g:Geometry?)=submit{geometry=g;scene?.upload(g);schedule()}
     fun settings(s:SceneSettings)=submit{settings=s;light=s.light();lightAt=0;refreshImage();schedule()}
@@ -63,10 +63,10 @@ class RenderLoop(private val context:Context,private val onError:(String)->Unit=
     fun tap()=submit{touch=SystemClock.elapsedRealtime();schedule()}
     private fun refreshImage(){
         val sc=scene?:return
-        val r=if(settings.backdrop==Backdrop.CUSTOM)settings.revision else -2L
-        if(r==imageRevision)return
-        val bitmap=if(settings.backdrop==Backdrop.CUSTOM)SceneStore.bitmap(context) else null
-        try{sc.uploadImage(bitmap);imageRevision=r}finally{bitmap?.recycle()}
+        val key=settings.backdrop.name+":"+(if(settings.backdrop==Backdrop.CUSTOM)settings.revision else 0L)
+        if(key==imageKey)return
+        val bitmap=SceneStore.bitmap(context,settings.backdrop)
+        try{sc.uploadImage(bitmap);imageKey=key}finally{bitmap?.recycle()}
     }
     private fun schedule(){
         handler.removeCallbacks(frame)

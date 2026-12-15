@@ -6,6 +6,8 @@ import android.content.ComponentName
 import android.content.Intent
 import android.content.res.ColorStateList
 import android.graphics.Color
+import android.graphics.drawable.BitmapDrawable
+import java.util.Locale
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
@@ -86,7 +88,7 @@ class MainActivity : Activity() {
         val header=line()
         val title=column();label(title,"VRM HABITAT",22f,ink,true);label(title,words("小さな住人、あなただけの世界","A little world of your own"),12f,muted)
         header.addView(title,LinearLayout.LayoutParams(0,-2,1f))
-        header.addView(txt("0.3.0",12f,muted).apply{gravity=Gravity.CENTER;background=rounded(panel,10);setPadding(dp(10),dp(8),dp(10),dp(8))})
+        header.addView(txt("0.4.0",12f,muted).apply{gravity=Gravity.CENTER;background=rounded(panel,10);setPadding(dp(10),dp(8),dp(10),dp(8))})
         content.addView(header);gap(content,16)
         val card=column().apply{background=rounded(panel,18);setPadding(dp(10),dp(10),dp(10),dp(10))}
         val top=line();top.addView(txt(words("ライブプレビュー","LIVE PREVIEW"),12f,accent,true),LinearLayout.LayoutParams(0,-2,1f))
@@ -108,8 +110,8 @@ class MainActivity : Activity() {
         progress=ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal).apply{max=100;progressTintList=ColorStateList.valueOf(accent);visibility=View.GONE;card.addView(this)}
         gap(card,8);choose=addButton(card,words("＋ VRMを選ぶ","＋ Choose VRM")){pick("*/*",PICK_MODEL)}
         content.addView(card);gap(content,18)
-        val tabRow=line();val names=if(jp())listOf("アクション","背景","質感") else listOf("Actions","Scene","Style")
-        tabs=names.mapIndexed{i,n->control(n,i==0){switchTab(i)}.also{tabRow.addView(it,LinearLayout.LayoutParams(0,dp(48),1f).apply{marginEnd=if(i==2)0 else dp(7)})}}
+        val tabRow=line();val names=if(jp())listOf("行動","背景","サイズ","質感") else listOf("Actions","Scene","Size","Style")
+        tabs=names.mapIndexed{i,n->control(n,i==0){switchTab(i)}.also{tabRow.addView(it,LinearLayout.LayoutParams(0,dp(48),1f).apply{marginEnd=if(i==names.lastIndex)0 else dp(6)})}}
         content.addView(tabRow);gap(content,10)
         section=column().apply{background=rounded(panel,18);setPadding(dp(14),dp(14),dp(14),dp(14))}
         content.addView(section)
@@ -133,11 +135,24 @@ class MainActivity : Activity() {
             }
             1->{
                 label(section,words("世界を着せ替える","Make it your world"),17f,ink,true);gap(section,10)
-                chips(section,if(jp())listOf("草原","部屋","宇宙","夕焼け","自分の画像") else listOf("Meadow","Room","Space","Sunset","Custom"),scene.backdrop.ordinal,2){update(scene.copy(backdrop=Backdrop.entries[it]))}
+                backgroundCards()
+                gap(section,8)
+                label(section,words("その他の背景","Other backgrounds"),13f,muted,true);gap(section,6)
+                val extras=listOf(Backdrop.SPACE,Backdrop.SUNSET,Backdrop.CUSTOM)
+                chips(section,if(jp())listOf("宇宙","夕焼け","自分の画像") else listOf("Space","Sunset","Custom"),extras.indexOf(scene.backdrop),3){update(scene.copy(backdrop=extras[it]));switchTab(1)}
                 image=addButton(section,words("＋ 背景画像を選ぶ","＋ Choose background image")){pick("image/*",PICK_IMAGE)}.apply{isEnabled=!busy}
                 gap(section,10)
                 section.addView(Switch(this).apply{text=words("時間に合わせて明るさを変える","Follow local time");setTextColor(ink);textSize=14f;minHeight=dp(48);isChecked=scene.timeSync;setOnCheckedChangeListener{_,v->update(scene.copy(timeSync=v))}})
                 label(section,words("画像は最大16 MiB。端末内に保存します。","Images up to 16 MiB. Stored locally."),12f,muted)
+            }
+            2->{
+                label(section,words("サイズと位置","Size and position"),17f,ink,true);gap(section,5)
+                label(section,words("壁紙とプレビューにすぐ反映されます。","Changes apply to preview and wallpaper."),13f,muted);gap(section,12)
+                slider(words("大きさ","Size"),50,180,(scene.modelScale*100).toInt(),{v->String.format(Locale.ROOT,"%.2f×",v/100f)}){v->update(scene.copy(modelScale=v/100f))}
+                slider(words("左右位置","Horizontal"),-20,20,(scene.modelX*100).toInt(),{v->"%+d%%".format(Locale.ROOT,v)}){v->update(scene.copy(modelX=v/100f))}
+                slider(words("上下位置","Vertical"),-15,15,(scene.modelY*100).toInt(),{v->"%+d%%".format(Locale.ROOT,v)}){v->update(scene.copy(modelY=v/100f))}
+                label(section,words("背景に合う足元位置を基準に調整します。","Position is relative to the background floor."),12f,muted);gap(section,8)
+                addButton(section,words("標準サイズ・位置に戻す","Reset size and position")){update(scene.copy(modelScale=1f,modelX=0f,modelY=0f));switchTab(2)}
             }
             else->{
                 label(section,words("キャラクターの質感","Character finish"),17f,ink,true);gap(section,10)
@@ -146,6 +161,47 @@ class MainActivity : Activity() {
                 gap(section,12);label(section,words("読み込み上限：64 MiB／25万三角形／25万頂点","Import limits: 64 MiB / 250k triangles / 250k vertices"),12f,muted)
             }
         }
+    }
+    private fun backgroundCards(){
+        val labels=if(jp())listOf("空","草原","海","女の子の部屋") else listOf("Sky","Meadow","Beach","Cute room")
+        val options=Backdrop.illustrated
+        for(start in options.indices step 2){
+            val row=line();section.addView(row)
+            for(i in start until start+2){
+                val b=options[i];val selected=b==scene.backdrop
+                val card=column().apply{
+                    background=rounded(if(selected)accent else secondary,12)
+                    setPadding(dp(3),dp(3),dp(3),dp(7))
+                    isClickable=true;isFocusable=true;isSelected=selected
+                    contentDescription=labels[i]+if(selected)words("、選択中",", selected")else ""
+                    setOnClickListener{update(scene.copy(backdrop=b));switchTab(1)}
+                }
+                val iv=ImageView(this).apply{
+                    scaleType=ImageView.ScaleType.CENTER_CROP
+                    setImageBitmap(SceneStore.bitmap(this@MainActivity,b,4))
+                    importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                }
+                card.addView(iv,LinearLayout.LayoutParams(-1,dp(116)))
+                card.addView(txt(labels[i]+if(selected)"  ✓"else "",13f,if(selected)onAccent else ink,true).apply{gravity=Gravity.CENTER;setPadding(0,dp(6),0,0)})
+                row.addView(card,LinearLayout.LayoutParams(0,-2,1f).apply{marginEnd=if(i%2==0)dp(8) else 0;bottomMargin=dp(8)})
+            }
+        }
+    }
+    private fun slider(name:String,min:Int,max:Int,value:Int,format:(Int)->String,change:(Int)->Unit){
+        val row=line()
+        row.addView(txt(name,14f,ink,true),LinearLayout.LayoutParams(0,-2,1f))
+        val current=txt(format(value),14f,accent,true);row.addView(current);section.addView(row)
+        section.addView(SeekBar(this).apply{
+            this.max=max-min;progress=(value-min).coerceIn(0,this.max);minHeight=dp(48)
+            progressTintList=ColorStateList.valueOf(accent);thumbTintList=ColorStateList.valueOf(accent)
+            contentDescription=name
+            setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener{
+                override fun onProgressChanged(bar:SeekBar?,p:Int,fromUser:Boolean){current.text=format(p+min);if(fromUser)change(p+min)}
+                override fun onStartTrackingTouch(bar:SeekBar?){}
+                override fun onStopTrackingTouch(bar:SeekBar?){}
+            })
+        })
+        gap(section,8)
     }
     private fun update(s:SceneSettings){scene=s;SceneStore.write(this,s);render.settings(s)}
     private fun pick(type:String,code:Int){

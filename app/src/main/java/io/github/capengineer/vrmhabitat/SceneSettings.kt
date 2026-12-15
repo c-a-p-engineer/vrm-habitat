@@ -8,9 +8,16 @@ import android.util.AtomicFile
 import java.io.File
 import java.util.Calendar
 
-enum class Backdrop { MEADOW, ROOM, SPACE, SUNSET, CUSTOM }
+enum class Backdrop(val asset:String?,val floor:Float) {
+    MEADOW("meadow.png",.86f), ROOM("room.png",.82f),
+    SPACE(null,.83f), SUNSET(null,.83f), CUSTOM(null,.83f),
+    SKY("sky.png",.94f), BEACH("beach.png",.91f);
+    companion object { val illustrated=listOf(SKY,MEADOW,BEACH,ROOM) }
+}
 enum class MaterialStyle { TOON, MATTE, GLOSS, FLAT }
-data class SceneSettings(val backdrop:Backdrop=Backdrop.MEADOW,val timeSync:Boolean=true,val style:MaterialStyle=MaterialStyle.TOON,val revision:Long=0L){
+data class SceneSettings(val backdrop:Backdrop=Backdrop.MEADOW,val timeSync:Boolean=true,val style:MaterialStyle=MaterialStyle.TOON,val revision:Long=0L,
+    val modelScale:Float=1f,val modelX:Float=0f,val modelY:Float=0f){
+    fun layout()=ModelLayout(modelScale,modelX,modelY,backdrop.floor)
     fun light():Float {
         if(!timeSync)return 1f
         val h=Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
@@ -26,12 +33,20 @@ object SceneStore {
             runCatching{Backdrop.valueOf(p.getString("backdrop","MEADOW")!!)}.getOrDefault(Backdrop.MEADOW),
             p.getBoolean("time",true),
             runCatching{MaterialStyle.valueOf(p.getString("style","TOON")!!)}.getOrDefault(MaterialStyle.TOON),
-            p.getLong("revision",0L))
+            p.getLong("revision",0L),
+            ModelLayout.safe(p.getFloat("modelScale",1f),.5f,1.8f,1f),
+            ModelLayout.safe(p.getFloat("modelX",0f),-.20f,.20f,0f),
+            ModelLayout.safe(p.getFloat("modelY",0f),-.15f,.15f,0f))
     }
     fun write(c:Context,s:SceneSettings){
-        prefs(c).edit().putString("backdrop",s.backdrop.name).putBoolean("time",s.timeSync).putString("style",s.style.name).putLong("revision",s.revision).apply()
+        prefs(c).edit().putString("backdrop",s.backdrop.name).putBoolean("time",s.timeSync).putString("style",s.style.name).putLong("revision",s.revision)
+            .putFloat("modelScale",s.modelScale).putFloat("modelX",s.modelX).putFloat("modelY",s.modelY).apply()
     }
-    fun bitmap(c:Context):Bitmap?=try{image(c).openRead().use{BitmapFactory.decodeStream(it)}}catch(_:Exception){null}
+    fun bitmap(c:Context,backdrop:Backdrop,sample:Int=1):Bitmap?=try{
+        val opts=BitmapFactory.Options().apply{inSampleSize=sample.coerceAtLeast(1)}
+        if(backdrop==Backdrop.CUSTOM)image(c).openRead().use{BitmapFactory.decodeStream(it,null,opts)}
+        else backdrop.asset?.let{c.assets.open("backgrounds/"+it).use{input->BitmapFactory.decodeStream(input,null,opts)}}
+    }catch(_:Exception){null}
     fun importImage(c:Context,uri:Uri):Long {
         val max=16*1024*1024
         val bytes=c.contentResolver.openInputStream(uri)?.use{input->

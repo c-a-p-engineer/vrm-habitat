@@ -64,7 +64,7 @@ class GpuScene {
               if(uPreset==1){c=vec3(0.94,0.83,0.74);if(uv.y<0.25)c=mix(vec3(0.48,0.30,0.21),vec3(0.74,0.57,0.39),uv.y*4.0);else if(uv.x>0.60&&uv.x<0.89&&uv.y>0.58&&uv.y<0.83)c=vec3(0.61,0.82,0.92);}
               if(uPreset==2){c=mix(vec3(0.20,0.11,0.34),vec3(0.03,0.05,0.16),uv.y);vec2 cell=floor(uv*vec2(47.0,73.0));float h=fract(sin(dot(cell,vec2(127.1,311.7)))*43758.54);if(h>0.96&&length(fract(uv*vec2(47.0,73.0))-0.5)<0.10)c=vec3(0.96,0.94,0.83);}
               if(uPreset==3){c=mix(vec3(1.0,0.65,0.34),vec3(0.43,0.38,0.74),uv.y);if(uv.y<0.23)c=vec3(0.38,0.31,0.42);}
-              if(uPreset==4&&uHasImage==1){vec2 q=(vec2(uv.x,1.0-uv.y)-0.5)*uCrop+0.5;c=texture2D(uImage,q).rgb;}
+              if(uHasImage==1){vec2 q=vec2((uv.x-0.5)*uCrop.x+0.5,1.0-uv.y*uCrop.y);c=texture2D(uImage,q).rgb;}
               if(uPreset!=2)c=mix(vec3(0.07,0.10,0.25),c,uLight);
               gl_FragColor=vec4(c,1.0);}""")
         val ids=IntArray(2);glGenBuffers(2,ids,0);vbo=ids[0];bgVbo=ids[1]
@@ -132,8 +132,9 @@ class GpuScene {
         val xRange=maxOf(1f,aspect);val yRange=xRange/aspect
         Matrix.orthoM(p,0,-xRange,xRange,-yRange,yRange,-4f,4f)
         Matrix.setIdentityM(m,0)
-        val size=min(xRange*1.46f,yRange*1.30f)
-        Matrix.translateM(m,0,pose.x*xRange*1.7f,-yRange*.66f+pose.jump*size,0f)
+        val layout=settings.layout()
+        val size=min(xRange*1.46f,yRange*1.30f)*layout.scaleFactor()
+        Matrix.translateM(m,0,layout.centerX(pose.x)*xRange*2f,(1f-2f*layout.footY())*yRange+pose.jump*size,0f)
         Matrix.rotateM(m,0,pose.roll*180f/PI.toFloat(),0f,0f,1f)
         Matrix.rotateM(m,0,pose.yaw*180f/PI.toFloat(),0f,1f,0f)
         Matrix.scaleM(m,0,size*pose.wide,size*pose.squash,size)
