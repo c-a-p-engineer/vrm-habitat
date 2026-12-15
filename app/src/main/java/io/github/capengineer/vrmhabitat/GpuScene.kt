@@ -40,12 +40,12 @@ class GpuScene {
     fun init(){
         modelProgram=program(
             """attribute vec3 aPos; attribute vec3 aNorm; attribute vec3 aColor;
-            attribute vec4 aJoint; attribute vec4 aWeight;
+            attribute vec4 aJoint; attribute vec4 aWeight; attribute vec3 aEmission;
             uniform mat4 uMvp; uniform mat4 uModel; uniform mat4 uBones[22];
-            varying vec3 vNorm; varying vec3 vColor;
+            varying vec3 vNorm; varying vec3 vColor; varying vec3 vEmission;
             void main(){mat4 skin=uBones[int(aJoint.x)]*aWeight.x+uBones[int(aJoint.y)]*aWeight.y+uBones[int(aJoint.z)]*aWeight.z+uBones[int(aJoint.w)]*aWeight.w;
-            gl_Position=uMvp*skin*vec4(aPos,1.0);vNorm=(uModel*skin*vec4(aNorm,0.0)).xyz;vColor=aColor;}""",
-            """precision mediump float; varying vec3 vNorm; varying vec3 vColor;
+            gl_Position=uMvp*skin*vec4(aPos,1.0);vNorm=(uModel*skin*vec4(aNorm,0.0)).xyz;vColor=aColor;vEmission=aEmission;}""",
+            """precision mediump float; varying vec3 vNorm; varying vec3 vColor; varying vec3 vEmission;
             uniform int uStyle; uniform float uLight;
             void main(){vec3 n=normalize(vNorm);if(!gl_FrontFacing)n=-n;
               vec3 l=normalize(vec3(-0.15,0.40,1.0));float d=max(dot(n,l),0.0);float fill=max(abs(n.z),0.0);
@@ -53,7 +53,8 @@ class GpuScene {
               if(uStyle==0)s=0.88+0.07*smoothstep(0.15,0.65,d)+0.05*fill;
               if(uStyle==2){s=0.78+0.22*d;c+=vec3(pow(max(dot(n,normalize(l+vec3(0.0,0.0,1.0))),0.0),20.0)*0.45);}
               if(uStyle==3)s=1.0;
-              gl_FragColor=vec4(clamp(c*s*(0.86+0.14*uLight),0.0,1.0),1.0);}""")
+              vec3 linear=pow(clamp(c,0.0,1.0),vec3(2.2))*s*(0.86+0.14*uLight)+pow(clamp(vEmission,0.0,1.0),vec3(2.2));
+              gl_FragColor=vec4(pow(clamp(linear,0.0,1.0),vec3(1.0/2.2)),1.0);}""")
         bgProgram=program(
             """attribute vec2 aPos; varying vec2 uv; void main(){gl_Position=vec4(aPos,0.0,1.0);uv=aPos*0.5+0.5;}""",
             """precision mediump float; varying vec2 uv; uniform int uPreset; uniform float uLight;
@@ -77,7 +78,7 @@ class GpuScene {
         rig=g?.rig
         if(g==null)return
         val a=g.xyz
-        val b=buffer(g.triangleCount*51)
+        val b=buffer(g.triangleCount*60)
         for(i in 0 until g.triangleCount){
             val k=i*9
             val ux=a[k+3]-a[k];val uy=a[k+4]-a[k+1];val uz=a[k+5]-a[k+2]
@@ -94,6 +95,8 @@ class GpuScene {
                 b.put(Color.red(col)/255f);b.put(Color.green(col)/255f);b.put(Color.blue(col)/255f)
                 for(h in 0..3)b.put(g.joints?.get(q+h)?.toFloat()?:0f)
                 for(h in 0..3)b.put(g.weights?.get(q+h)?:if(h==0)1f else 0f)
+                val e=g.emissive?.get(i)?:0
+                b.put(Color.red(e)/255f);b.put(Color.green(e)/255f);b.put(Color.blue(e)/255f)
             }
         }
         b.position(0);glBindBuffer(GL_ARRAY_BUFFER,vbo);glBufferData(GL_ARRAY_BUFFER,b.capacity()*4,b,GL_STATIC_DRAW)
@@ -141,9 +144,9 @@ class GpuScene {
         glUniform1f(glGetUniformLocation(modelProgram,"uLight"),light)
         glBindBuffer(GL_ARRAY_BUFFER,vbo)
         glUniformMatrix4fv(glGetUniformLocation(modelProgram,"uBones[0]"),HumanoidRig.COUNT,false,rig?.palette(time,action)?:identityPalette,0)
-        val attrs=arrayOf("aPos","aNorm","aColor","aJoint","aWeight").map{glGetAttribLocation(modelProgram,it)}
-        val offsets=intArrayOf(0,12,24,36,52)
-        for(i in attrs.indices){glEnableVertexAttribArray(attrs[i]);glVertexAttribPointer(attrs[i],if(i<3)3 else 4,GL_FLOAT,false,68,offsets[i])}
+        val attrs=arrayOf("aPos","aNorm","aColor","aJoint","aWeight","aEmission").map{glGetAttribLocation(modelProgram,it)}
+        val offsets=intArrayOf(0,12,24,36,52,68)
+        for(i in attrs.indices){glEnableVertexAttribArray(attrs[i]);glVertexAttribPointer(attrs[i],if(i==3||i==4)4 else 3,GL_FLOAT,false,80,offsets[i])}
         glDrawArrays(GL_TRIANGLES,0,vertices)
         for(id in attrs)glDisableVertexAttribArray(id)
         glBindBuffer(GL_ARRAY_BUFFER,0);glDisable(GL_DEPTH_TEST)

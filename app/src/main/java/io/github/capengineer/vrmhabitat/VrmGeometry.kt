@@ -11,7 +11,8 @@ import kotlin.math.*
 
 data class Geometry(val xyz: FloatArray, val colors: IntArray,
     val normals: FloatArray? = null, val joints: ByteArray? = null,
-    val weights: FloatArray? = null, val rig: HumanoidRig? = null) {
+    val weights: FloatArray? = null, val rig: HumanoidRig? = null,
+    val emissive: IntArray? = null) {
     val triangleCount get() = colors.size
 }
 
@@ -76,6 +77,7 @@ object VrmGeometry {
         val materials = root.optJSONArray("materials") ?: JSONArray()
         val positions = FloatArray(MAX_TRIANGLES * 9)
         val colors = IntArray(MAX_TRIANGLES)
+        val emissive=IntArray(MAX_TRIANGLES)
         val normals = FloatArray(MAX_TRIANGLES * 9)
         val joints = ByteArray(MAX_TRIANGLES * 12)
         val weights = FloatArray(MAX_TRIANGLES * 12)
@@ -141,6 +143,13 @@ object VrmGeometry {
         fun color(index: Int): Int {
             val a = materials.optJSONObject(index)?.optJSONObject("pbrMetallicRoughness")?.optJSONArray("baseColorFactor")
             fun channel(i: Int) = ((a?.optDouble(i,1.0) ?: 1.0).coerceIn(0.0,1.0).pow(1.0/2.2)*255).toInt()
+            return Color.rgb(channel(0),channel(1),channel(2))
+        }
+        fun emission(index:Int):Int {
+            val material=materials.optJSONObject(index)
+            val e=material?.optJSONArray("emissiveFactor")
+            val strength=(material?.optJSONObject("extensions")?.optJSONObject("KHR_materials_emissive_strength")?.optDouble("emissiveStrength",1.0)?:1.0).coerceIn(0.0,16.0)
+            fun channel(i:Int)=(((e?.optDouble(i,0.0)?:0.0)*strength).coerceIn(0.0,1.0).pow(1.0/2.2)*255).toInt()
             return Color.rgb(channel(0),channel(1),channel(2))
         }
         fun identity() = FloatArray(16).also { Matrix.setIdentityM(it,0) }
@@ -214,7 +223,9 @@ object VrmGeometry {
                     val count=ids?.count ?: pos.count
                     require(count%3==0) { "Invalid triangle index count" }
                     require(tris+count/3<=MAX_TRIANGLES) { "Triangle limit exceeded: ${tris+count/3} / $MAX_TRIANGLES" }
-                    val col=color(prim.optInt("material",-1))
+                    val material=prim.optInt("material",-1)
+                    val col=color(material)
+                    val glow=emission(material)
                     for(i in 0 until count){
                         val vi=if(ids==null)i else {
                             val off=ids.start+i*ids.stride
@@ -246,7 +257,7 @@ object VrmGeometry {
                             if(sum>0.000001f)for(k in 0..3)weights[wout+k]/=sum
                             else weights[wout]=1f
                         }else weights[wout]=1f
-                        if(i%3==2){colors[tris]=col;tris++}
+                        if(i%3==2){colors[tris]=col;emissive[tris]=glow;tris++}
                     }
                 }
             }
@@ -278,6 +289,6 @@ object VrmGeometry {
             pivots[i*3+2]=(pivots[i*3+2]-(minZ+maxZ)*.5f)*scale
         }
         val rig=if(boneNodes[1]>=0)HumanoidRig(pivots,boneParents) else null
-        return Geometry(positions.copyOf(tris*9),colors.copyOf(tris),normals.copyOf(tris*9),joints.copyOf(tris*12),weights.copyOf(tris*12),rig)
+        return Geometry(positions.copyOf(tris*9),colors.copyOf(tris),normals.copyOf(tris*9),joints.copyOf(tris*12),weights.copyOf(tris*12),rig,emissive.copyOf(tris))
     }
 }

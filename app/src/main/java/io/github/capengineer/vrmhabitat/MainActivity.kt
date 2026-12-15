@@ -70,6 +70,8 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState:Bundle?){
         super.onCreate(savedInstanceState)
         window.statusBarColor=base;window.navigationBarColor=base
+        @Suppress("DEPRECATION")
+        window.decorView.systemUiVisibility=0
         scene=SceneStore.read(this)
         render=RenderLoop(applicationContext){msg->runOnUiThread{if(!isDestroyed&&::status.isInitialized)status.text=words("描画エラー：","Rendering error: ")+msg.take(160)}}
         val shell=column().apply{setBackgroundColor(base)}

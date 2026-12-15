@@ -3,7 +3,7 @@ Offline Android live wallpaper where VRM characters live and play autonomously.
 
 ## v0.3.0 development preview
 - Select a local VRM with progress and import errors; private app storage. Limits: 64 MiB, 250,000 triangles, 250,000 processed vertices.
-- OpenGL ES 2.0 depth-buffered renderer, rest-space humanoid skinning approximation, imported smooth normals and soft front lighting, simple toon/matte/gloss/flat shader styles.
+- OpenGL ES 2.0 depth-buffered renderer, rest-space humanoid skinning approximation, imported smooth normals, emissive material factors and soft front lighting, simple toon/matte/gloss/flat shader styles.
 - Eight automatic/preview-selectable actions with procedural limb motion: idle, wander, jump, spin, dance, sleep, stretch, cheer; tap reaction.
 - Four procedural backgrounds, custom image import (16 MiB, downsampled to at most 2048 pixels), optional local-time lighting.
 - Redesigned dark UI, live preview, action/scene/style tabs, persistent wallpaper CTA.
