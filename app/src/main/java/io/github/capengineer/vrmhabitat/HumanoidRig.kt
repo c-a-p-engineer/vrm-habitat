@@ -10,7 +10,7 @@ class HumanoidRig(private val pivots:FloatArray,private val parents:IntArray){
     private val local=FloatArray(16)
     private val done=BooleanArray(COUNT)
     private val active=BooleanArray(COUNT)
-    fun palette(time:Float, action:Action):FloatArray{
+    fun palette(time:Float, action:Action,pose:Pose=Pose(0f,0f,0f,1f)):FloatArray{
         done.fill(false);active.fill(false)
         Matrix.setIdentityM(matrices,0);done[0]=true
         val a=Behavior.currentAction(time,action)
@@ -24,9 +24,10 @@ class HumanoidRig(private val pivots:FloatArray,private val parents:IntArray){
             val x=pivots[i*3];val y=pivots[i*3+1];val z=pivots[i*3+2]
             Matrix.translateM(local,0,x,y,z)
             val r=JointMotion.rotation(NAMES[i],time,a)
-            Matrix.rotateM(local,0,r[0],1f,0f,0f)
-            Matrix.rotateM(local,0,r[1],0f,1f,0f)
-            Matrix.rotateM(local,0,r[2],0f,0f,1f)
+            val head=if(NAMES[i]=="head")1f else if(NAMES[i]=="neck").25f else 0f
+            Matrix.rotateM(local,0,r[0]*pose.blend+pose.gazePitch*head,1f,0f,0f)
+            Matrix.rotateM(local,0,r[1]*pose.blend+pose.gazeYaw*head,0f,1f,0f)
+            Matrix.rotateM(local,0,r[2]*pose.blend,0f,0f,1f)
             Matrix.translateM(local,0,-x,-y,-z)
             if(parent==i)local.copyInto(matrices,i*16) else Matrix.multiplyMM(matrices,i*16,matrices,parent*16,local,0)
             active[i]=false;done[i]=true
@@ -45,7 +46,7 @@ object JointMotion{
         val wave=sin(t*5.5f)*s
         var x=0f;var y=0f;var z=0f
         when(a){
-            Action.WANDER -> when{
+            Action.WANDER,Action.EXPLORE,Action.APPROACH,Action.PEEK -> when{
                 bone.endsWith("UpperLeg")->x=25f*wave
                 bone.endsWith("LowerLeg")->x=20f*max(0f,-wave)
                 bone.endsWith("Foot")->x=-8f*wave
@@ -74,6 +75,20 @@ object JointMotion{
                 bone.endsWith("LowerArm")->z=s*12f
                 bone=="head"->x=-7f
             }
+            Action.KNOCK,Action.PRESS -> when{
+                bone.endsWith("UpperArm")->{x=-55f;z=-s*48f;if(a==Action.KNOCK&&s>0f)x+=18f*sin(t*8f)}
+                bone.endsWith("LowerArm")->{x=-35f;if(a==Action.KNOCK&&s>0f)x+=22f*sin(t*8f)}
+                bone.endsWith("Hand")->x=15f
+                bone=="head"->x=-5f
+            }
+            Action.ESCAPE -> when{
+                bone.endsWith("UpperArm")->{z=s*(55f+25f*wave);x=-20f*wave}
+                bone.endsWith("LowerArm")->z=s*30f
+                bone.endsWith("UpperLeg")->x=35f*wave
+                bone.endsWith("LowerLeg")->x=45f*abs(wave)
+                bone=="head"->x=-9f
+            }
+            Action.LOOK -> if(bone=="head")z=8f*sin(t*1.8f)
             Action.SPIN -> if(bone.endsWith("UpperArm"))z=s*28f
             Action.SLEEP -> when{
                 bone.endsWith("UpperLeg")->x=-25f

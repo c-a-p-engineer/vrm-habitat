@@ -26,9 +26,8 @@ class RenderLoop(private val context:Context,private val onError:(String)->Unit=
     private var settings=SceneStore.read(context)
     private var visible=false
     private var width=0;private var height=0
-    private var action=Action.AUTO
-    private var actionStart=SystemClock.elapsedRealtime()
-    private var touch=-100000L
+    private val director=HabitatDirector(SystemClock.elapsedRealtime())
+    private var lastFrame=0L
     private var light=settings.light()
     private var lightAt=0L
     private var imageKey:String?=null
@@ -58,9 +57,11 @@ class RenderLoop(private val context:Context,private val onError:(String)->Unit=
     }
     fun model(g:Geometry?)=submit{geometry=g;scene?.upload(g);schedule()}
     fun settings(s:SceneSettings)=submit{settings=s;light=s.light();lightAt=0;refreshImage();schedule()}
-    fun visible(v:Boolean)=submit{visible=v;schedule()}
-    fun action(a:Action)=submit{action=a;actionStart=SystemClock.elapsedRealtime();schedule()}
-    fun tap()=submit{touch=SystemClock.elapsedRealtime();schedule()}
+    fun visible(v:Boolean)=submit{visible=v;lastFrame=0L;schedule()}
+    fun action(a:Action)=submit{director.select(a);schedule()}
+    fun tap()=submit{director.tap(.5f,.45f);schedule()}
+    fun tap(x:Float,y:Float)=submit{if(width>0&&height>0)director.tap(x/width,y/height);schedule()}
+    fun point(x:Float,y:Float)=submit{if(width>0&&height>0)director.point(x/width,y/height)}
     private fun refreshImage(){
         val sc=scene?:return
         val key=settings.backdrop.name+":"+(if(settings.backdrop==Backdrop.CUSTOM)settings.revision else 0L)
@@ -78,14 +79,17 @@ class RenderLoop(private val context:Context,private val onError:(String)->Unit=
         val now=SystemClock.elapsedRealtime()
         try{
             if(now-lightAt>15000){light=settings.light();lightAt=now}
-            val t=(now-actionStart)/1000f
-            sc.draw(width,height,Behavior.pose(t,(now-touch)/1000f,action),settings,light,t,action)
+            val dt=if(lastFrame==0L)0f else (now-lastFrame)/1000f
+            lastFrame=now
+            val move=director.advance(dt)
+            sc.draw(width,height,move.pose,settings,light,move.time,move.action)
             check(eglSwapBuffers(display,eglSurface)){"EGL swap failed"}
             if(visible&&!closed)handler.postDelayed(frame,(33-(SystemClock.elapsedRealtime()-now)).coerceAtLeast(5))
         }catch(e:Exception){fail(e)}
     }
     private fun destroyEgl(){
         handler.removeCallbacks(frame)
+        lastFrame=0L
         if(display!=EGL_NO_DISPLAY){
             if(eglContext!=EGL_NO_CONTEXT&&eglSurface!=EGL_NO_SURFACE)scene?.release()
             eglMakeCurrent(display,EGL_NO_SURFACE,EGL_NO_SURFACE,EGL_NO_CONTEXT)

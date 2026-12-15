@@ -33,7 +33,10 @@ class HabitatWallpaper:WallpaperService(){
         }
         override fun onSurfaceDestroyed(holder:SurfaceHolder){render.detach();super.onSurfaceDestroyed(holder)}
         override fun onTouchEvent(event:MotionEvent){
-            if(event.action==MotionEvent.ACTION_UP)render.tap()
+            when(event.actionMasked){
+                MotionEvent.ACTION_DOWN,MotionEvent.ACTION_MOVE->render.point(event.x,event.y)
+                MotionEvent.ACTION_UP->render.tap(event.x,event.y)
+            }
             super.onTouchEvent(event)
         }
         override fun onDestroy(){ended=true;worker.shutdownNow();render.close();super.onDestroy()}

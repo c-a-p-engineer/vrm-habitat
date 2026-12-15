@@ -93,14 +93,20 @@ class MainActivity : Activity() {
         val header=line()
         val title=column();label(title,"VRM HABITAT",22f,ink,true);label(title,words("小さな住人、あなただけの世界","A little world of your own"),12f,muted)
         header.addView(title,LinearLayout.LayoutParams(0,-2,1f))
-        header.addView(txt("0.4.0",12f,muted).apply{gravity=Gravity.CENTER;background=rounded(panel,10);setPadding(dp(10),dp(8),dp(10),dp(8))})
+        header.addView(txt("0.5.0",12f,muted).apply{gravity=Gravity.CENTER;background=rounded(panel,10);setPadding(dp(10),dp(8),dp(10),dp(8))})
         content.addView(header);gap(content,16)
         val card=column().apply{background=rounded(panel,18);setPadding(dp(10),dp(10),dp(10),dp(10))}
         val top=line();top.addView(txt(words("ライブプレビュー","LIVE PREVIEW"),12f,accent,true),LinearLayout.LayoutParams(0,-2,1f))
         val react=control(words("タッチ反応","React")){render.tap()};top.addView(react,LinearLayout.LayoutParams(dp(110),dp(48)))
         card.addView(top);gap(card,8)
         val preview=object:SurfaceView(this){
-            override fun onTouchEvent(e:MotionEvent):Boolean{if(e.action==MotionEvent.ACTION_UP){render.tap();performClick()};return true}
+            override fun onTouchEvent(e:MotionEvent):Boolean{
+                when(e.actionMasked){
+                    MotionEvent.ACTION_DOWN,MotionEvent.ACTION_MOVE->render.point(e.x,e.y)
+                    MotionEvent.ACTION_UP->{render.tap(e.x,e.y);performClick()}
+                }
+                return true
+            }
             override fun performClick():Boolean{super.performClick();return true}
         }.apply{contentDescription=words("キャラクタープレビュー。タップで反応します","Character preview. Tap to react.")}
         preview.holder.addCallback(object:SurfaceHolder.Callback{
@@ -139,7 +145,7 @@ class MainActivity : Activity() {
             0->{
                 label(section,words("住人と遊ぶ","Play with your character"),17f,ink,true);gap(section,5)
                 label(section,words("プレビューで動きを試す。壁紙は自動で行動します。","Try a move in preview. Wallpaper plays automatically."),13f,muted);gap(section,12)
-                chips(section,if(jp())listOf("自動","待機","散歩","ジャンプ","回転","ダンス","睡眠","伸び","喜ぶ") else listOf("Auto","Idle","Walk","Jump","Spin","Dance","Sleep","Stretch","Cheer"),action.ordinal,3){action=Action.entries[it];render.action(action)}
+                chips(section,if(jp())listOf("自動","待機","散歩","ジャンプ","回転","ダンス","睡眠","伸び","喜ぶ","奥へ探索","接近","かくれんぼ","脱出","ノック","張り付く","こちらを見る") else listOf("Auto","Idle","Walk","Jump","Spin","Dance","Sleep","Stretch","Cheer","Explore","Approach","Peek","Escape","Knock","Press","Look"),action.ordinal,3){action=Action.entries[it];render.action(action)}
             }
             1->{
                 label(section,words("世界を着せ替える","Make it your world"),17f,ink,true);gap(section,10)
