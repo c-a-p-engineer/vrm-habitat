@@ -200,7 +200,7 @@ class MainActivity : Activity() {
         row.addView(txt(name,14f,ink,true),LinearLayout.LayoutParams(0,-2,1f))
         val current=txt(format(value),14f,accent,true);row.addView(current);section.addView(row)
         section.addView(SeekBar(this).apply{
-            this.max=max-min;progress=(value-min).coerceIn(0,this.max);minHeight=dp(48)
+            this.max=max-min;progress=(value-min).coerceIn(0,this.max);minimumHeight=dp(48)
             progressTintList=ColorStateList.valueOf(accent);thumbTintList=ColorStateList.valueOf(accent)
             contentDescription=name
             setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener{
