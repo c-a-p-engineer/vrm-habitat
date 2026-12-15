@@ -22,7 +22,7 @@ object VrmGeometry {
     const val MAX_VERTICES = 250000
     private const val MAX_NODES = 4096
 
-    fun readBytes(input: InputStream, progress: (Int) -> Unit = {}): ByteArray {
+    fun readBytes(input: InputStream, progress: (Int) -> Unit = {}, maxBytes:Int=GlbHeader.MAX_DECLARED_BYTES.toInt()): ByteArray {
         val header = ByteArray(12)
         var n = 0
         while (n < 12) {
@@ -33,7 +33,7 @@ object VrmGeometry {
         val raw = ByteBuffer.wrap(header).order(ByteOrder.LITTLE_ENDIAN)
         require(raw.int == 0x46546c67 && raw.int == 2) { "GLB 2.0 header required" }
         val declaredSize = raw.int.toLong() and 0xffffffffL
-        require(declaredSize <= GlbHeader.MAX_DECLARED_BYTES) { "File exceeds 64 MiB" }
+        require(declaredSize <= maxBytes.toLong()) { "File exceeds ${maxBytes / (1024*1024)} MiB" }
         val size = GlbHeader.declaredLength(header.inputStream())?.toInt() ?: error("Invalid GLB length")
         val all = ByteArray(size)
         header.copyInto(all)
@@ -50,7 +50,9 @@ object VrmGeometry {
         return all
     }
 
-    fun parse(data: ByteArray): Geometry {
+    fun parse(data: ByteArray,requireVrm:Boolean=true,maxTriangles:Int=MAX_TRIANGLES): Geometry {
+        require(maxTriangles in 1..MAX_TRIANGLES)
+        val maxVertices=if(requireVrm)MAX_VERTICES else minOf(MAX_VERTICES,maxTriangles*3)
         require(GlbHeader.declaredLength(data.inputStream()) == data.size.toLong())
         val b = ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN)
         val jsonLen = b.getInt(12)
@@ -62,8 +64,8 @@ object VrmGeometry {
         require(binLen >= 0 && binLen.toLong() + binHeader + 8 == data.size.toLong())
         require(b.getInt(binHeader + 4) == 0x004e4942)
         val binStart = binHeader + 8
-        val ext = root.getJSONObject("extensions")
-        require(ext.has("VRMC_vrm") || ext.has("VRM")) { "VRM 0.x or 1.0 extension required" }
+        val ext = root.optJSONObject("extensions") ?: JSONObject()
+        require(!requireVrm || ext.has("VRMC_vrm") || ext.has("VRM")) { "VRM 0.x or 1.0 extension required" }
         val v0 = !ext.has("VRMC_vrm")
         val buffers = root.getJSONArray("buffers")
         require(buffers.length() == 1 && !buffers.getJSONObject(0).has("uri"))
@@ -75,12 +77,12 @@ object VrmGeometry {
         require(nodes.length() in 1..MAX_NODES)
         val meshes = root.getJSONArray("meshes")
         val materials = root.optJSONArray("materials") ?: JSONArray()
-        val positions = FloatArray(MAX_TRIANGLES * 9)
-        val colors = IntArray(MAX_TRIANGLES)
-        val emissive=IntArray(MAX_TRIANGLES)
-        val normals = FloatArray(MAX_TRIANGLES * 9)
-        val joints = ByteArray(MAX_TRIANGLES * 12)
-        val weights = FloatArray(MAX_TRIANGLES * 12)
+        val positions = FloatArray(maxTriangles * 9)
+        val colors = IntArray(maxTriangles)
+        val emissive=IntArray(maxTriangles)
+        val normals = FloatArray(maxTriangles * 9)
+        val joints = ByteArray(maxTriangles * 12)
+        val weights = FloatArray(maxTriangles * 12)
         val boneNames = HumanoidRig.NAMES
         val boneNodes = IntArray(boneNames.size) { -1 }
         val humanoid = if(v0) ext.optJSONObject("VRM")?.optJSONObject("humanoid") else ext.optJSONObject("VRMC_vrm")?.optJSONObject("humanoid")
@@ -136,7 +138,7 @@ object VrmGeometry {
             val element = size * width
             val stride = v.optInt("byteStride",element)
             require(vo >= 0 && vl >= 0 && vo.toLong()+vl <= declared)
-            require(ao >= 0 && count in 1..(if(shape=="SCALAR") MAX_TRIANGLES*3 else MAX_VERTICES) && stride >= element && stride <= 252)
+            require(ao >= 0 && count in 1..(if(shape=="SCALAR") maxTriangles*3 else maxVertices) && stride >= element && stride <= 252)
             require(ao.toLong() + (count-1L)*stride + element <= vl)
             return Span(binStart+vo+ao,stride,count,component)
         }
@@ -192,7 +194,7 @@ object VrmGeometry {
                     val attr=prim.getJSONObject("attributes")
                     val pos=span(attr.getInt("POSITION"),"VEC3",3,setOf(5126))
                     processedVertices += pos.count
-                    require(processedVertices <= MAX_VERTICES) { "Vertex limit exceeded: $processedVertices / $MAX_VERTICES" }
+                    require(processedVertices <= maxVertices) { "Vertex limit exceeded: $processedVertices / $maxVertices" }
                     val verts=FloatArray(pos.count*3)
                     val ns=if(attr.has("NORMAL"))span(attr.getInt("NORMAL"),"VEC3",3,setOf(5126)) else null
                     val js=if(attr.has("JOINTS_0")&&node.has("skin"))span(attr.getInt("JOINTS_0"),"VEC4",4,setOf(5121,5123)) else null
@@ -222,7 +224,7 @@ object VrmGeometry {
                     val ids=if(prim.has("indices")) span(prim.getInt("indices"),"SCALAR",1,setOf(5121,5123,5125)) else null
                     val count=ids?.count ?: pos.count
                     require(count%3==0) { "Invalid triangle index count" }
-                    require(tris+count/3<=MAX_TRIANGLES) { "Triangle limit exceeded: ${tris+count/3} / $MAX_TRIANGLES" }
+                    require(tris+count/3<=maxTriangles) { "Triangle limit exceeded: ${tris+count/3} / $maxTriangles" }
                     val material=prim.optInt("material",-1)
                     val col=color(material)
                     val glow=emission(material)
@@ -288,7 +290,7 @@ object VrmGeometry {
             pivots[i*3+1]=(pivots[i*3+1]-minY)*scale
             pivots[i*3+2]=(pivots[i*3+2]-(minZ+maxZ)*.5f)*scale
         }
-        val rig=if(boneNodes[1]>=0)HumanoidRig(pivots,boneParents) else null
+        val rig=if(requireVrm&&boneNodes[1]>=0)HumanoidRig(pivots,boneParents) else null
         return Geometry(positions.copyOf(tris*9),colors.copyOf(tris),normals.copyOf(tris*9),joints.copyOf(tris*12),weights.copyOf(tris*12),rig,emissive.copyOf(tris))
     }
 }

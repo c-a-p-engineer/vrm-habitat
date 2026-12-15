@@ -11,7 +11,7 @@ import java.util.Calendar
 enum class Backdrop(val asset:String?,val floor:Float) {
     MEADOW("meadow.png",.86f), ROOM("room.png",.82f),
     SPACE(null,.83f), SUNSET(null,.83f), CUSTOM(null,.83f),
-    SKY("sky.png",.94f), BEACH("beach.png",.91f);
+    SKY("sky.png",.94f), BEACH("beach.png",.91f), ROOM_3D(null,.82f);
     companion object { val illustrated=listOf(SKY,MEADOW,BEACH,ROOM) }
 }
 enum class MaterialStyle { TOON, MATTE, GLOSS, FLAT }

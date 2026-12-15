@@ -1,7 +1,10 @@
 # VRM Habitat
 Offline Android live wallpaper where VRM characters live and play autonomously.
 
-## v0.5.0 development preview
+## v0.6.0 development preview
+- Optional procedural 3D dollhouse with floor, walls, rug, bed, desk, shelves and window. Depth-buffered furniture and props; simple bounded swept movement with furniture collision.
+- Toy box: blocks, ball, plush and one reusable imported static GLB prop (8 MiB / 20k triangles); up to eight saved placements with position and removal controls. Local play director approaches, picks up, carries and places props; stacks blocks and rolls balls. Hand attachment uses the humanoid palette with a root-relative fallback.
+- Limitations: toy motion is kinematic, not rigid-body physics or exact IK; placement is restricted to the central clear floor; scene geometry is fixed. Only self-contained GLB geometry and material colors, no textures. Runtime play state is transient; edited layout persists. Vertical offset in the image scene does not move the 3D room floor.
 - Select a local VRM with progress and import errors; private app storage. Limits: 64 MiB, 250,000 triangles, 250,000 processed vertices.
 - OpenGL ES 2.0 depth-buffered renderer, rest-space humanoid skinning approximation, imported smooth normals, emissive material factors and soft front lighting, simple toon/matte/gloss/flat shader styles.
 - Fifteen automatic/preview-selectable actions: idle, wander, jump, spin, dance, sleep, stretch, cheer, explore depth, approach, peek, escape, knock, press and look. Local randomized scheduler avoids consecutive repeats and pauses when hidden.

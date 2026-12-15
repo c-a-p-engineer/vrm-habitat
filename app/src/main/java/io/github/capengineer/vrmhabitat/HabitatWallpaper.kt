@@ -18,7 +18,8 @@ class HabitatWallpaper:WallpaperService(){
             render.settings(SceneStore.read(applicationContext))
             worker.execute{
                 val g=ModelStore.load(applicationContext)
-                if(!ended)render.model(g)
+                val items=RoomStore.read(applicationContext);val prop=if(items.any{it.kind==ToyKind.IMPORTED})RoomStore.loadProp(applicationContext)else null
+                if(!ended){render.model(g);render.room(items,prop)}
             }
             loaded=true
         }
