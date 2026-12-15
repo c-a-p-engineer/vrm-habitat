@@ -72,7 +72,7 @@ jobs:
           trap 'rm -f "$log"' EXIT
           if gradle --no-daemon --build-cache --offline "${tasks[@]}" 2>&1 | tee "$log"; then
             echo "::notice::Offline build succeeded."
-          elif grep -Eiq 'No cached (version|resource).*available for offline mode|not available for offline mode|No cached version of .* available|Plugin Repositories \\(could not resolve plugin artifact' "$log"; then
+          elif grep -Eiq 'No cached (version|resource).*available for offline mode|not available for offline mode|No cached version of .* available|Plugin Repositories [(]could not resolve plugin artifact' "$log"; then
             echo "::notice::Required dependency is not cached; retrying with repository access."
             gradle --no-daemon --build-cache "${tasks[@]}"
           else
