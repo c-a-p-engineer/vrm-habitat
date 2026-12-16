@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import android.util.AtomicFile
 import java.io.File
+import java.io.FileNotFoundException
 
 enum class BuiltInModel(val asset: String, val japanese: String, val english: String) {
     CAT("cat.vrm", "お月見ねこ", "Moon Mochi Cat"),
@@ -22,7 +23,12 @@ object ModelStore {
     private fun source(context: Context): String = prefs(context).getString(SOURCE, null)
         ?: if (hasCustom(context)) CUSTOM else BuiltInModel.CAT.name
 
-    @Synchronized fun hasCustom(context: Context) = file(context).exists()
+    @Synchronized fun hasCustom(context: Context): Boolean =
+        try {
+            file(context).openRead().use { true }
+        } catch (_: FileNotFoundException) {
+            false
+        }
     @Synchronized fun activeBuiltIn(context: Context): BuiltInModel? =
         BuiltInModel.entries.firstOrNull { it.name == source(context) }
 
