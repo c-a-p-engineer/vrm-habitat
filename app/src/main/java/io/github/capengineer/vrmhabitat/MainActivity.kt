@@ -5,8 +5,6 @@ import android.app.WallpaperManager
 import android.content.ComponentName
 import android.content.Intent
 import android.content.res.ColorStateList
-import android.graphics.Color
-import android.graphics.Bitmap
 import java.util.Locale
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -23,7 +21,6 @@ class MainActivity : Activity() {
     private val worker=Executors.newSingleThreadExecutor()
     private lateinit var status:TextView
     private lateinit var choose:Button
-    private lateinit var image:Button
     private lateinit var apply:Button
     private lateinit var progress:ProgressBar
     private lateinit var render:RenderLoop
@@ -37,7 +34,6 @@ class MainActivity : Activity() {
     private var roomItems=emptyList<RoomItem>()
     private var importedProp:Geometry?=null
     private var selectedToy:Long?=null
-    private val thumbnails=mutableMapOf<Backdrop,Bitmap?>()
     private val ink=0xffeef2ff.toInt()
     private val muted=0xffabb8d0.toInt()
     private val base=0xff101827.toInt()
@@ -119,13 +115,18 @@ class MainActivity : Activity() {
             override fun surfaceDestroyed(h:SurfaceHolder){render.detach()}
         })
         val previewHeight=if(pinned)(resources.configuration.screenHeightDp*.30f).toInt().coerceIn(200,300) else 240
-        card.addView(preview,LinearLayout.LayoutParams(-1,dp(previewHeight)))
+        // The wallpaper is normally portrait; a wide preview would hide framing problems.
+        val metrics=resources.displayMetrics
+        val previewRatio=(minOf(metrics.widthPixels,metrics.heightPixels).toFloat()/maxOf(metrics.widthPixels,metrics.heightPixels)).coerceIn(.38f,.75f)
+        val previewSlot=FrameLayout(this).apply{setBackgroundColor(base)}
+        previewSlot.addView(preview,FrameLayout.LayoutParams((dp(previewHeight)*previewRatio).toInt(),-1,Gravity.CENTER))
+        card.addView(previewSlot,LinearLayout.LayoutParams(-1,dp(previewHeight)))
         gap(card,10)
         status=label(card,words("VRMを選んで、住人を迎えよう","Choose a VRM to welcome your character"),13f,muted).apply{accessibilityLiveRegion=View.ACCESSIBILITY_LIVE_REGION_POLITE}
         progress=ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal).apply{max=100;progressTintList=ColorStateList.valueOf(accent);visibility=View.GONE;card.addView(this)}
         gap(card,8);choose=addButton(card,words("＋ VRMを選ぶ","＋ Choose VRM")){pick("*/*",PICK_MODEL)}
         content.addView(card);gap(content,18)
-        val tabRow=line();val names=if(jp())listOf("行動","背景","サイズ","質感","道具") else listOf("Actions","Scene","Size","Style","Toys")
+        val tabRow=line();val names=if(jp())listOf("行動","カメラ","サイズ","質感","道具") else listOf("Actions","Camera","Size","Style","Toys")
         tabs=names.mapIndexed{i,n->control(n,i==0){switchTab(i)}.also{tabRow.addView(it,LinearLayout.LayoutParams(0,dp(48),1f).apply{marginEnd=if(i==names.lastIndex)0 else dp(6)})}}
         content.addView(tabRow);gap(content,10)
         section=column().apply{background=rounded(panel,18);setPadding(dp(14),dp(14),dp(14),dp(14))}
@@ -133,7 +134,6 @@ class MainActivity : Activity() {
             val settingsScroll=ScrollView(this).apply{isFillViewport=true;addView(section)}
             content.addView(settingsScroll,LinearLayout.LayoutParams(-1,0,1f))
         }else content.addView(section)
-        image=Button(this)
         switchTab(0)
         val footer=column().apply{setPadding(dp(18),dp(10),dp(18),dp(12));setBackgroundColor(base)}
         apply=addButton(footer,words("壁紙に設定  →","Set live wallpaper  →"),true){
@@ -152,20 +152,23 @@ class MainActivity : Activity() {
             0->{
                 label(section,words("住人と遊ぶ","Play with your character"),17f,ink,true);gap(section,5)
                 label(section,words("プレビューで動きを試す。壁紙は自動で行動します。","Try a move in preview. Wallpaper plays automatically."),13f,muted);gap(section,12)
-                chips(section,if(jp())listOf("自動","待機","散歩","ジャンプ","回転","ダンス","睡眠","伸び","喜ぶ","奥へ探索","接近","かくれんぼ","脱出","ノック","張り付く","こちらを見る","道具で遊ぶ") else listOf("Auto","Idle","Walk","Jump","Spin","Dance","Sleep","Stretch","Cheer","Explore","Approach","Peek","Escape","Knock","Press","Look","Play"),action.ordinal,3){action=Action.entries[it];if(action==Action.PLAY)enterRoom();render.action(action)}
+                chips(section,if(jp())listOf("自動","待機","散歩","ジャンプ","回転","ダンス","睡眠","伸び","喜ぶ","奥へ探索","接近","かくれんぼ","脱出","ノック","張り付く","こちらを見る","道具で遊ぶ") else listOf("Auto","Idle","Walk","Jump","Spin","Dance","Sleep","Stretch","Cheer","Explore","Approach","Peek","Escape","Knock","Press","Look","Play"),action.ordinal,3){action=Action.entries[it];render.action(action)}
             }
             1->{
-                label(section,words("世界を着せ替える","Make it your world"),17f,ink,true);gap(section,10)
-                addButton(section,words("3D ドールハウス","3D dollhouse"),scene.backdrop==Backdrop.ROOM_3D){enterRoom();switchTab(1)}
-                gap(section,8);backgroundCards()
-                gap(section,8)
-                label(section,words("その他の背景","Other backgrounds"),13f,muted,true);gap(section,6)
-                val extras=listOf(Backdrop.SPACE,Backdrop.SUNSET,Backdrop.CUSTOM)
-                chips(section,if(jp())listOf("宇宙","夕焼け","自分の画像") else listOf("Space","Sunset","Custom"),extras.indexOf(scene.backdrop),3){update(scene.copy(backdrop=extras[it]));switchTab(1)}
-                image=addButton(section,words("＋ 背景画像を選ぶ","＋ Choose background image")){pick("image/*",PICK_IMAGE)}.apply{isEnabled=!busy}
-                gap(section,10)
+                label(section,words("カメラの構図","Camera framing"),17f,ink,true);gap(section,5)
+                label(section,words("指紋マークを避けるには「上に寄せる」か、上下・左右を調整。壁紙にも反映します。","Use Lifted or adjust the frame to leave space for the lock-screen fingerprint icon. Wallpaper uses the same settings."),13f,muted);gap(section,10)
+                chips(section,if(jp())listOf("正面","上に寄せる","斜め左","斜め右")else listOf("Front","Lifted","Left","Right"),CameraFraming.presets.indexOf(scene.camera),2){
+                    update(scene.copy(camera=CameraFraming.presets[it]));switchTab(1)
+                }
+                val pct={v:Int->"%+d%%".format(Locale.ROOT,v)}
+                val deg={v:Int->"%+d°".format(Locale.ROOT,v)}
+                slider(words("構図・左右","Frame horizontally"),-25,25,(scene.camera.panX*100).toInt(),pct){v->update(scene.copy(camera=scene.camera.copy(panX=v/100f)))}
+                slider(words("構図・上下","Frame vertically"),-15,30,(scene.camera.panY*100).toInt(),pct){v->update(scene.copy(camera=scene.camera.copy(panY=v/100f)))}
+                slider(words("カメラの向き","Camera yaw"),-18,18,scene.camera.yaw.toInt(),deg){v->update(scene.copy(camera=scene.camera.copy(yaw=v.toFloat())))}
+                slider(words("カメラの傾き","Camera pitch"),-9,12,scene.camera.pitch.toInt(),deg){v->update(scene.copy(camera=scene.camera.copy(pitch=v.toFloat())))}
+                slider(words("カメラのズーム","Camera zoom"),80,120,(scene.camera.zoom*100).toInt(),{v->String.format(Locale.ROOT,"%.2f×",v/100f)}){v->update(scene.copy(camera=scene.camera.copy(zoom=v/100f)))}
                 section.addView(Switch(this).apply{text=words("時間に合わせて明るさを変える","Follow local time");setTextColor(ink);textSize=14f;minHeight=dp(48);isChecked=scene.timeSync;setOnCheckedChangeListener{_,v->update(scene.copy(timeSync=v))}})
-                label(section,words("画像は最大16 MiB。端末内に保存します。","Images up to 16 MiB. Stored locally."),12f,muted)
+                label(section,words("可愛い3Dの部屋のみ。背景画像は使いません。","One cute 3D room; no background images."),12f,muted)
             }
             2->{
                 label(section,words("サイズと位置","Size and position"),17f,ink,true);gap(section,5)
@@ -173,7 +176,7 @@ class MainActivity : Activity() {
                 slider(words("大きさ","Size"),50,180,(scene.modelScale*100).toInt(),{v->String.format(Locale.ROOT,"%.2f×",v/100f)}){v->update(scene.copy(modelScale=v/100f))}
                 slider(words("左右位置","Horizontal"),-20,20,(scene.modelX*100).toInt(),{v->"%+d%%".format(Locale.ROOT,v)}){v->update(scene.copy(modelX=v/100f))}
                 slider(words("上下位置","Vertical"),-15,15,(scene.modelY*100).toInt(),{v->"%+d%%".format(Locale.ROOT,v)}){v->update(scene.copy(modelY=v/100f))}
-                label(section,words("背景に合う足元位置を基準に調整します。","Position is relative to the background floor."),12f,muted);gap(section,8)
+                label(section,words("左右は住人の位置、上下は足を床に置いたまま構図を調整します。","Horizontal moves the character; vertical adjusts the frame without lifting it off the floor."),12f,muted);gap(section,8)
                 addButton(section,words("標準サイズ・位置に戻す","Reset size and position")){update(scene.copy(modelScale=1f,modelX=0f,modelY=0f));switchTab(2)}
             }
             4->toyPanel()
@@ -185,19 +188,18 @@ class MainActivity : Activity() {
             }
         }
     }
-    private fun enterRoom(){if(scene.backdrop!=Backdrop.ROOM_3D)update(scene.copy(backdrop=Backdrop.ROOM_3D))}
     private fun toyName(k:ToyKind)=when(k){ToyKind.BLOCK->words("積み木","Block");ToyKind.BALL->words("ボール","Ball");ToyKind.PLUSH->words("ぬいぐるみ","Plush");ToyKind.IMPORTED->words("読み込んだ道具","Imported prop")}
     private fun saveToys(items:List<RoomItem>){roomItems=items;RoomStore.write(this,items);render.room(items,importedProp)}
     private fun addToy(k:ToyKind){
         if(roomItems.size>=RoomWorld.MAX_ITEMS){status.text=words("道具は最大8個です","Up to eight toys");return}
-        enterRoom();val id=(roomItems.maxOfOrNull{it.id}?:0L)+1L
+        val id=(roomItems.maxOfOrNull{it.id}?:0L)+1L
         val i=roomItems.size;val v=RoomItem(id,k,-.55f+(i%4)*.36f,5.2f+(i/4)*1.2f)
         selectedToy=id;saveToys(roomItems+v);switchTab(4)
     }
     private fun toyPanel(){
         label(section,words("おもちゃ箱","Toy box"),17f,ink,true)
         label(section,words("3Dの部屋で遊べます。配置は最大8個、壁紙にも保存されます。","Play in the 3D room. Up to eight toys; layout also saved for wallpaper."),12f,muted);gap(section,8)
-        addButton(section,words("3Dの部屋で遊ぶ","Play in 3D room"),true){enterRoom();action=Action.AUTO;render.action(action);render.play()}
+        addButton(section,words("3Dの部屋で遊ぶ","Play in 3D room"),true){action=Action.AUTO;render.action(action);render.play()}
         gap(section,6)
         chips(section,listOf(toyName(ToyKind.BLOCK),toyName(ToyKind.BALL),toyName(ToyKind.PLUSH)),-1,3){addToy(ToyKind.entries[it])}
         addButton(section,words("＋ GLB道具を読み込む","＋ Import GLB prop")){pick("*/*",PICK_PROP)}
@@ -212,31 +214,6 @@ class MainActivity : Activity() {
             addButton(section,words("選択した道具を片付ける","Remove selected toy")){saveToys(roomItems.filter{it.id!=selected.id});selectedToy=null;switchTab(4)}
         }
         label(section,words("GLB 2.0・8 MiB／2万三角形まで。色・形状のみ。新規読込は保存道具を置き換えます。","GLB 2.0, 8 MiB / 20k triangles. Geometry and colors only. Import replaces saved prop."),12f,muted)
-    }
-    private fun backgroundCards(){
-        val labels=if(jp())listOf("空","草原","海","女の子の部屋") else listOf("Sky","Meadow","Beach","Cute room")
-        val options=Backdrop.illustrated
-        for(start in options.indices step 2){
-            val row=line();section.addView(row)
-            for(i in start until start+2){
-                val b=options[i];val selected=b==scene.backdrop
-                val card=column().apply{
-                    background=rounded(if(selected)accent else secondary,12)
-                    setPadding(dp(3),dp(3),dp(3),dp(7))
-                    isClickable=true;isFocusable=true;isSelected=selected
-                    contentDescription=labels[i]+if(selected)words("、選択中",", selected")else ""
-                    setOnClickListener{update(scene.copy(backdrop=b));switchTab(1)}
-                }
-                val iv=ImageView(this).apply{
-                    scaleType=ImageView.ScaleType.FIT_CENTER
-                    setImageBitmap(thumbnails.getOrPut(b){SceneStore.bitmap(this@MainActivity,b,4)})
-                    importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
-                }
-                card.addView(iv,LinearLayout.LayoutParams(-1,dp(132)))
-                card.addView(txt(labels[i]+if(selected)"  ✓"else "",13f,if(selected)onAccent else ink,true).apply{gravity=Gravity.CENTER;setPadding(0,dp(6),0,0)})
-                row.addView(card,LinearLayout.LayoutParams(0,-2,1f).apply{marginEnd=if(i%2==0)dp(8) else 0;bottomMargin=dp(8)})
-            }
-        }
     }
     private fun slider(name:String,min:Int,max:Int,value:Int,format:(Int)->String,change:(Int)->Unit){
         val row=line()
@@ -267,12 +244,12 @@ class MainActivity : Activity() {
         choose.text=words("VRMを変更","Change VRM")
         status.text=words("準備完了 · ","Ready · ")+g.triangleCount.toString()+words(" 三角形"," triangles")+if(g.rig!=null)words(" · 骨格あり"," · Rigged")else ""
     }
-    private fun setBusy(value:Boolean){busy=value;choose.isEnabled=!value;image.isEnabled=!value;apply.isEnabled=!value&&hasModel;apply.alpha=if(apply.isEnabled)1f else .45f;progress.visibility=if(value)View.VISIBLE else View.GONE}
+    private fun setBusy(value:Boolean){busy=value;choose.isEnabled=!value;apply.isEnabled=!value&&hasModel;apply.alpha=if(apply.isEnabled)1f else .45f;progress.visibility=if(value)View.VISIBLE else View.GONE}
     @Deprecated("Platform callback.")
     override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?){
         @Suppress("DEPRECATION")
         super.onActivityResult(requestCode,resultCode,data)
-        if(resultCode!=RESULT_OK||requestCode !in listOf(PICK_MODEL,PICK_IMAGE,PICK_PROP))return
+        if(resultCode!=RESULT_OK||requestCode !in listOf(PICK_MODEL,PICK_PROP))return
         val uri=data?.data?:return
         setBusy(true);progress.progress=0;progress.isIndeterminate=requestCode!=PICK_MODEL
         status.text=words("読み込み中…","Reading…")
@@ -280,20 +257,17 @@ class MainActivity : Activity() {
             if(requestCode==PICK_MODEL){
                 val result=runCatching{ModelStore.select(applicationContext,uri){n->runOnUiThread{if(!isDestroyed){progress.isIndeterminate=n>100;progress.progress=n.coerceAtMost(100);status.text=if(n>100)words("3D形状を解析中…","Parsing 3D geometry…") else words("読み込み中 ","Reading ")+n+"%"}}}}
                 runOnUiThread{if(!isDestroyed&&!isFinishing){result.fold({show(it)},{status.text=words("読み込み失敗：","Import failed: ")+(it.message?.take(160)?:words("未対応または破損","Unsupported or malformed"))});setBusy(false)}}
-            }else if(requestCode==PICK_PROP){
+            }else{
                 val result=runCatching{RoomStore.importProp(applicationContext,uri)}
                 runOnUiThread{if(!isDestroyed&&!isFinishing){result.fold({g->
-                    importedProp=g;enterRoom();if(roomItems.none{it.kind==ToyKind.IMPORTED}&&roomItems.size<RoomWorld.MAX_ITEMS)addToy(ToyKind.IMPORTED)else render.room(roomItems,g)
+                    importedProp=g;if(roomItems.none{it.kind==ToyKind.IMPORTED}&&roomItems.size<RoomWorld.MAX_ITEMS)addToy(ToyKind.IMPORTED)else render.room(roomItems,g)
                     status.text=words("道具を保存しました","Prop saved");switchTab(4)
                 },{status.text=words("道具読み込み失敗：","Prop import failed: ")+(it.message?.take(160)?:"")});setBusy(false)}}
-            }else{
-                val result=runCatching{SceneStore.importImage(applicationContext,uri)}
-                runOnUiThread{if(!isDestroyed&&!isFinishing){result.fold({rev->update(scene.copy(backdrop=Backdrop.CUSTOM,revision=rev));status.text=words("背景を保存しました","Background saved");if(activeTab==1)switchTab(1)},{status.text=words("背景読み込み失敗：","Background import failed: ")+(it.message?.take(160)?:"")});setBusy(false)}}
             }
         }
     }
     override fun onResume(){super.onResume();if(::render.isInitialized)render.visible(true)}
     override fun onPause(){if(::render.isInitialized)render.visible(false);super.onPause()}
     override fun onDestroy(){worker.shutdownNow();if(::render.isInitialized)render.close();super.onDestroy()}
-    companion object{private const val PICK_MODEL=42;private const val PICK_IMAGE=43;private const val PICK_PROP=44}
+    companion object{private const val PICK_MODEL=42;private const val PICK_PROP=44}
 }

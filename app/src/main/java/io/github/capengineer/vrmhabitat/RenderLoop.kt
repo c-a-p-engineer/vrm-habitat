@@ -34,7 +34,6 @@ class RenderLoop(private val context:Context,private val onError:(String)->Unit=
     private var lastFrame=0L
     private var light=settings.light()
     private var lightAt=0L
-    private var imageKey:String?=null
     @Volatile private var closed=false
     private val frame=Runnable{draw()}
     private fun submit(block:()->Unit){if(!closed)handler.post{try{block()}catch(e:Exception){fail(e)}}}
@@ -57,10 +56,9 @@ class RenderLoop(private val context:Context,private val onError:(String)->Unit=
         check(eglSurface!=EGL_NO_SURFACE&&eglMakeCurrent(display,eglSurface,eglSurface,eglContext))
         eglSwapInterval(display,1)
         scene=GpuScene().also{it.init();it.upload(geometry);if(props!=null)it.uploadProp(props)}
-        imageKey=null;refreshImage()
     }
     fun model(g:Geometry?)=submit{geometry=g;scene?.upload(g);schedule()}
-    fun settings(s:SceneSettings)=submit{settings=s;light=s.light();lightAt=0;refreshImage();schedule()}
+    fun settings(s:SceneSettings)=submit{settings=s;light=s.light();lightAt=0;schedule()}
     fun visible(v:Boolean)=submit{visible=v;lastFrame=0L;schedule()}
     fun action(a:Action)=submit{automatic=a==Action.AUTO;director.select(a);if(a==Action.PLAY)roomPlay.request()else roomPlay.cancel();schedule()}
     fun room(items:List<RoomItem>,prop:Geometry?)=submit{
@@ -71,13 +69,6 @@ class RenderLoop(private val context:Context,private val onError:(String)->Unit=
     fun tap()=submit{director.tap(.5f,.45f);schedule()}
     fun tap(x:Float,y:Float)=submit{if(width>0&&height>0)director.tap(x/width,y/height);schedule()}
     fun point(x:Float,y:Float)=submit{if(width>0&&height>0)director.point(x/width,y/height)}
-    private fun refreshImage(){
-        val sc=scene?:return
-        val key=settings.backdrop.name+":"+(if(settings.backdrop==Backdrop.CUSTOM)settings.revision else 0L)
-        if(key==imageKey)return
-        val bitmap=SceneStore.bitmap(context,settings.backdrop)
-        try{sc.uploadImage(bitmap);imageKey=key}finally{bitmap?.recycle()}
-    }
     private fun schedule(){
         handler.removeCallbacks(frame)
         if(visible&&scene!=null&&!closed&&width>0&&height>0)handler.post(frame)
@@ -91,12 +82,12 @@ class RenderLoop(private val context:Context,private val onError:(String)->Unit=
             val dt=if(lastFrame==0L)0f else (now-lastFrame)/1000f
             lastFrame=now
             val move=director.advance(dt)
-            val room=if(settings.backdrop==Backdrop.ROOM_3D){
+            val room=run{
                 val factor=HabitatSpace.perspectiveScale(move.pose.depth)
                 val x=HabitatSpace.centerX(settings.layout().centerX(move.pose.x),move.pose.edge,.35f)*2f/factor
                 roomPlay.advance(dt,move,automatic&&geometry!=null,RoomPoint(x,6f/factor),(.20f*settings.layout().scaleFactor()).coerceIn(.12f,.44f))
-            }else null
-            sc.draw(width,height,room?.pose?:move.pose,settings,light,room?.time?:move.time,room?.action?:move.action,room)
+            }
+            sc.draw(width,height,room.pose,settings,light,room.time,room.action,room)
             check(eglSwapBuffers(display,eglSurface)){"EGL swap failed"}
             if(visible&&!closed)handler.postDelayed(frame,(33-(SystemClock.elapsedRealtime()-now)).coerceAtLeast(5))
         }catch(e:Exception){fail(e)}
