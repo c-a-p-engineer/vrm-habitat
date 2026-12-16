@@ -9,6 +9,8 @@ import org.json.JSONObject
 object RoomStore{
     private fun prefs(c:Context)=c.getSharedPreferences("room-layout",Context.MODE_PRIVATE)
     private fun prop(c:Context)=AtomicFile(File(c.filesDir,"room-prop.glb"))
+    fun theme(c:Context)=RoomTheme.fromSaved(prefs(c).getString("theme",null))
+    fun writeTheme(c:Context,v:RoomTheme){prefs(c).edit().putString("theme",v.name).apply()}
     @Synchronized fun read(c:Context):List<RoomItem>{
         val raw=prefs(c).getString("items",null)
         if(raw==null)return listOf(RoomItem(1,ToyKind.BLOCK,-.42f,5.9f),RoomItem(2,ToyKind.BLOCK,-.18f,6.3f),RoomItem(3,ToyKind.BALL,.42f,5.6f),RoomItem(4,ToyKind.PLUSH,.38f,7f))

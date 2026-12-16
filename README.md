@@ -24,3 +24,11 @@ JDK 17, Gradle 8.9, Android SDK 35.
 gradle --no-daemon :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
 ```
 Debug APK: app/build/outputs/apk/debug/app-debug.apk. No Gradle Wrapper yet. Use trusted CI or verified signed release.
+
+## 0.8.0 の追加内容
+
+- 初回は、お月見ねこが表示されます。桃色うさぎ、ミントの芽スライム、リボンのポケット人形も選べます。取り込み済みのVRMは保持されます。
+- ローズ寝室、ミント喫茶室、月夜の読書室に切り替えられます。アヒルや星のクッションなど、小物も配置できます。
+- 初期カメラ位置を上げ、画面下中央の指紋認証と重なりにくくしました。Androidの認証UIや保存済みのカメラ調整は変更しません。
+- 「顔をぺたっ」「突進・ひび割れ」は壁紙内の演出です。画面・カメラの実物やシステムUIには触れません。
+- Androidがディスプレイの回転を通知すると、住人が一度だけ回転方向に転がります。自動回転オフやランチャーが回転を固定する場合は発動しません。

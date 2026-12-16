@@ -36,4 +36,13 @@ class RoomWorldTest{
         assertTrue(RoomMeshes.room().triangleCount>100)
         for(k in ToyKind.entries){val g=RoomMeshes.toy(k);assertTrue(g.triangleCount>0);assertEquals(g.triangleCount*9,g.xyz.size)}
     }
+    @Test fun distinctRoomMeshesAndLegacyThemeFallback(){
+        assertEquals(RoomTheme.ROSE,RoomTheme.fromSaved(null))
+        assertEquals(RoomTheme.ROSE,RoomTheme.fromSaved("future"))
+        for(t in RoomTheme.entries)assertEquals(t,RoomTheme.fromSaved(t.name))
+        val meshes=RoomTheme.entries.map{RoomMeshes.room(it)}
+        assertEquals(3,meshes.size)
+        assertTrue(meshes.all{it.triangleCount in 1..5000&&it.xyz.all{v->v.isFinite()}})
+        assertEquals(3,meshes.map{it.xyz.contentHashCode()}.distinct().size)
+    }
 }

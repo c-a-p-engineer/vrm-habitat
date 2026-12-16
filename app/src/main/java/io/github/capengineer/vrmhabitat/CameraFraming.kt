@@ -11,6 +11,10 @@ data class CameraFraming(val panX:Float=0f,val panY:Float=0f,val yaw:Float=0f,va
         return Projection(centerX-halfX,centerX+halfX,centerY-halfY,centerY+halfY)
     }
     companion object {
+        // Leaves the central lower band clear for optical fingerprint indicators.
+        val lockScreenSafe=CameraFraming(panY=.20f)
+        fun initial(saved:CameraFraming, explicitlySet:Boolean):CameraFraming =
+            if(!explicitlySet&&saved==CameraFraming())lockScreenSafe else saved
         val presets=listOf(CameraFraming(),CameraFraming(panY=.16f),CameraFraming(yaw=-15f,pitch=5f),CameraFraming(yaw=15f,pitch=5f))
         fun clamped(x:Float,y:Float,yaw:Float,pitch:Float,zoom:Float)=CameraFraming(
             ModelLayout.safe(x,-.25f,.25f,0f),ModelLayout.safe(y,-.15f,.30f,0f),

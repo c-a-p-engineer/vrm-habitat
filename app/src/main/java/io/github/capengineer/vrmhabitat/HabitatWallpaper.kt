@@ -1,5 +1,9 @@
 package io.github.capengineer.vrmhabitat
 
+import android.hardware.display.DisplayManager
+import android.os.Handler
+import android.os.Looper
+import android.view.Display
 import android.service.wallpaper.WallpaperService
 import android.view.SurfaceHolder
 import android.view.MotionEvent
@@ -12,10 +16,27 @@ class HabitatWallpaper:WallpaperService(){
         private val render=RenderLoop(applicationContext)
         @Volatile private var ended=false
         private var loaded=false
-        override fun onCreate(holder:SurfaceHolder){super.onCreate(holder);setTouchEventsEnabled(true)}
+        private var wallVisible=false
+        private val displays by lazy { getSystemService(DisplayManager::class.java) }
+        private val rotationListener=object: DisplayManager.DisplayListener{
+            override fun onDisplayAdded(id:Int){}
+            override fun onDisplayRemoved(id:Int){}
+            override fun onDisplayChanged(id:Int){if(id==Display.DEFAULT_DISPLAY)readRotation()}
+        }
+        @Suppress("DEPRECATION")
+        private fun readRotation(){
+            val rotation=displays?.getDisplay(Display.DEFAULT_DISPLAY)?.rotation?:return
+            render.rotation(rotation,wallVisible)
+        }
+        override fun onCreate(holder:SurfaceHolder){
+            super.onCreate(holder);setTouchEventsEnabled(true)
+            displays?.registerDisplayListener(rotationListener,Handler(Looper.getMainLooper()))
+            readRotation()
+        }
         private fun load(){
             if(ended)return
             render.settings(SceneStore.read(applicationContext))
+            render.roomTheme(RoomStore.theme(applicationContext))
             worker.execute{
                 val g=ModelStore.load(applicationContext)
                 val items=RoomStore.read(applicationContext);val prop=if(items.any{it.kind==ToyKind.IMPORTED})RoomStore.loadProp(applicationContext)else null
@@ -24,12 +45,14 @@ class HabitatWallpaper:WallpaperService(){
             loaded=true
         }
         override fun onVisibilityChanged(visible:Boolean){
-            if(visible)load()
+            wallVisible=visible
+            if(visible)load() else readRotation()
             render.visible(visible)
         }
         override fun onSurfaceChanged(holder:SurfaceHolder,format:Int,width:Int,height:Int){
             super.onSurfaceChanged(holder,format,width,height)
             render.surface(holder.surface,width,height)
+            readRotation()
             if(!loaded)load()
         }
         override fun onSurfaceDestroyed(holder:SurfaceHolder){render.detach();super.onSurfaceDestroyed(holder)}
@@ -40,6 +63,6 @@ class HabitatWallpaper:WallpaperService(){
             }
             super.onTouchEvent(event)
         }
-        override fun onDestroy(){ended=true;worker.shutdownNow();render.close();super.onDestroy()}
+        override fun onDestroy(){ended=true;displays?.unregisterDisplayListener(rotationListener);worker.shutdownNow();render.close();super.onDestroy()}
     }
 }

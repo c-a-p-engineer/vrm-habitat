@@ -14,6 +14,7 @@ class GpuScene {
     private var vbo=0
     private var roomVbo=0
     private var roomVertices=0
+    private var selectedRoomTheme=RoomTheme.ROSE
     private val toyVbos=IntArray(ToyKind.entries.size)
     private val toyVertices=IntArray(ToyKind.entries.size)
     private val actorMatrix=FloatArray(16)
@@ -28,6 +29,9 @@ class GpuScene {
     private val vp=FloatArray(16)
     private val pointIn=FloatArray(4)
     private val pointClip=FloatArray(4)
+    private var glassPinned=false
+    private var glassX=.5f
+    private var glassY=.58f
     private val mvp=FloatArray(16)
     private fun shader(kind:Int,source:String):Int{
         val id=glCreateShader(kind);glShaderSource(id,source);glCompileShader(id)
@@ -87,15 +91,41 @@ class GpuScene {
         contactProgram=program(
             """attribute vec2 aPos; varying vec2 uv; void main(){gl_Position=vec4(aPos,0.0,1.0);uv=aPos*0.5+0.5;}""",
             """precision mediump float; varying vec2 uv; uniform vec2 uPoint; uniform float uAspect;
-            uniform float uStrength; uniform float uTime; uniform int uPress;
+            uniform float uStrength; uniform float uTime; uniform int uEffect;
+            float segment(vec2 p,vec2 a,vec2 b){
+                vec2 ab=b-a;
+                return length(p-a-ab*clamp(dot(p-a,ab)/max(0.00001,dot(ab,ab)),0.0,1.0));
+            }
             void main(){vec2 d=(uv-uPoint)*vec2(uAspect,1.0);
-              float r=length(d); float a;
-              if(uPress==1){vec2 q=d/vec2(0.045,0.075);
-                float r1=length(q-vec2(1.3,0.0));float r2=length(q+vec2(1.3,0.0));
-                a=0.18*max(1.0-smoothstep(0.45,1.0,r1),1.0-smoothstep(0.45,1.0,r2));}
-              else {float radius=0.022+0.045*fract(uTime*1.3);
-                a=(1.0-smoothstep(0.003,0.010,abs(r-radius)))*0.62;}
-              gl_FragColor=vec4(0.88,0.98,1.0,a*uStrength);}""")
+              float r=length(d); float alpha;
+              vec3 rgb=vec3(0.88,0.98,1.0);
+              if(uEffect==1){
+                float cheek1=length((d-vec2(0.045,-0.033))/vec2(0.031,0.021));
+                float cheek2=length((d-vec2(-0.045,-0.033))/vec2(0.031,0.021));
+                float nose=length((d-vec2(0.0,-0.019))/vec2(0.019,0.014));
+                alpha=0.24*max(1.0-smoothstep(0.45,1.0,min(cheek1,cheek2)),0.68*(1.0-smoothstep(0.38,1.0,nose)));
+                rgb=vec3(1.0,0.89,0.92);
+              }else if(uEffect==2){
+                // Screen-space illustration only. Its anchor is the moment of contact.
+                float ink=1.0;
+                for(int i=0;i<8;i++){
+                    float j=float(i);
+                    float angle=j*0.7854+0.25*sin(j*3.4);
+                    vec2 v=vec2(cos(angle),sin(angle));
+                    vec2 side=vec2(-v.y,v.x);
+                    float len=0.082+0.045*cos(j*1.52);
+                    vec2 kink=v*(len*0.52)+side*(0.008*sin(j*2.7+1.0));
+                    vec2 end=v*len+side*0.011;
+                    ink=min(ink,segment(d,vec2(0.0),kink));
+                    ink=min(ink,segment(d,kink,end));
+                    ink=min(ink,segment(d,kink,kink+v*0.025+side*0.025));
+                }
+                alpha=max((1.0-smoothstep(0.00065,0.0024,ink))*0.83,(1.0-smoothstep(0.0,0.019,r))*0.56);
+              }else{
+                float radius=0.022+0.045*fract(uTime*1.3);
+                alpha=(1.0-smoothstep(0.003,0.010,abs(r-radius)))*0.62;
+              }
+              gl_FragColor=vec4(rgb,alpha*uStrength);}""")
         val ids=IntArray(2);glGenBuffers(2,ids,0);vbo=ids[0];bgVbo=ids[1]
         val q=buffer(8);q.put(floatArrayOf(-1f,-1f,1f,-1f,-1f,1f,1f,1f)).position(0)
         glBindBuffer(GL_ARRAY_BUFFER,bgVbo);glBufferData(GL_ARRAY_BUFFER,32,q,GL_STATIC_DRAW)
@@ -105,8 +135,13 @@ class GpuScene {
     private fun initRoom(){
         if(roomVbo!=0)return
         val ids=IntArray(1+ToyKind.entries.size);glGenBuffers(ids.size,ids,0);roomVbo=ids[0]
-        roomVertices=uploadMesh(RoomMeshes.room(),roomVbo)
+        roomVertices=uploadMesh(RoomMeshes.room(selectedRoomTheme),roomVbo)
         for(k in ToyKind.entries){toyVbos[k.ordinal]=ids[k.ordinal+1];if(k!=ToyKind.IMPORTED)toyVertices[k.ordinal]=uploadMesh(RoomMeshes.toy(k),toyVbos[k.ordinal])}
+    }
+    fun setRoomTheme(value:RoomTheme){
+        if(value==selectedRoomTheme)return
+        selectedRoomTheme=value
+        if(roomVbo!=0)roomVertices=uploadMesh(RoomMeshes.room(value),roomVbo)
     }
     fun uploadProp(g:Geometry?){initRoom();toyVertices[ToyKind.IMPORTED.ordinal]=if(g==null)0 else uploadMesh(g.copy(rig=null,joints=null,weights=null),toyVbos[ToyKind.IMPORTED.ordinal])}
     fun upload(g:Geometry?){
@@ -143,7 +178,7 @@ class GpuScene {
         check(glGetError()==GL_NO_ERROR){"GPU model upload failed"}
         return g.triangleCount*3
     }
-    fun draw(w:Int,h:Int,pose:Pose,settings:SceneSettings,light:Float,time:Float,action:Action,room:RoomFrame){
+    internal fun draw(w:Int,h:Int,pose:Pose,settings:SceneSettings,light:Float,time:Float,action:Action,room:RoomFrame,tumble:OrientationTumble.Frame=OrientationTumble.Frame()){
         if(w<1||h<1)return
         val aspect=w.toFloat()/h
         glViewport(0,0,w,h)
@@ -164,11 +199,37 @@ class GpuScene {
         val unit=min(xRange,yRange)
         val size=min(xRange*1.46f,yRange*1.30f)*layout.scaleFactor()*.68f
         val floor=-.64f*yRange
+        val actorY=floor+pose.jump*size+pose.lift*.8f*yRange
+        // Push in on the face during contact while keeping it above the lower-center UI.
+        if(vertices>0 && action==Action.PRESS && pose.contact>.01f){
+            pointIn[0]=room.actor.x*xRange;pointIn[1]=actorY+.88f*size*pose.squash
+            pointIn[2]=-distance;pointIn[3]=1f
+            Matrix.multiplyMV(pointClip,0,vp,0,pointIn,0)
+            if(pointClip[3]>near){
+                val focusX=(pointClip[0]/pointClip[3]).coerceIn(-.92f,.92f)
+                val focusY=(pointClip[1]/pointClip[3]).coerceIn(-.92f,.92f)
+                val mix=pose.contact.coerceIn(0f,1f)
+                val halfX=(camera.right-camera.left)*.5f
+                val halfY=(camera.top-camera.bottom)*.5f
+                val zoomHalfX=halfX/(1f+1.45f*mix)
+                val zoomHalfY=halfY/(1f+1.45f*mix)
+                val cx=(camera.right+camera.left)*.5f+focusX*halfX*mix
+                val cy=(camera.top+camera.bottom)*.5f+(focusY*halfY-.18f*zoomHalfY)*mix
+                Matrix.frustumM(p,0,cx-zoomHalfX,cx+zoomHalfX,cy-zoomHalfY,cy+zoomHalfY,near,40f)
+                Matrix.multiplyMM(vp,0,p,0,view,0)
+            }
+        }
         initRoom();Matrix.setIdentityM(m,0);Matrix.translateM(m,0,0f,floor,0f);Matrix.scaleM(m,0,xRange,yRange,1f)
         drawMesh(roomVbo,roomVertices,identityPalette,0,light)
         Matrix.setIdentityM(m,0)
-        val actorY=floor+pose.jump*size+pose.lift*.8f*yRange
-        Matrix.translateM(m,0,room.actor.x*xRange,actorY,-distance)
+        val rolling=tumble.radians!=0f && action!=Action.PRESS && action!=Action.GLASS_CRASH
+        val rollX=if(rolling)(room.actor.x+tumble.slide).coerceIn(-.72f,.72f) else room.actor.x
+        Matrix.translateM(m,0,rollX*xRange,actorY+(if(rolling)tumble.hop*size else 0f),-distance)
+        if(rolling){
+            Matrix.translateM(m,0,0f,.50f*size,0f)
+            Matrix.rotateM(m,0,tumble.radians*180f/PI.toFloat(),0f,0f,1f)
+            Matrix.translateM(m,0,0f,-.50f*size,0f)
+        }
         Matrix.rotateM(m,0,pose.roll*180f/PI.toFloat(),0f,0f,1f)
         Matrix.rotateM(m,0,pose.yaw*180f/PI.toFloat()+if(rig==null)pose.gazeYaw else 0f,0f,1f,0f)
         if(rig==null)Matrix.rotateM(m,0,pose.gazePitch*.35f,1f,0f,0f)
@@ -192,18 +253,29 @@ class GpuScene {
             }
         }
         glDisable(GL_DEPTH_TEST)
-        pointIn[0]=room.actor.x*xRange;pointIn[1]=actorY+.66f*size;pointIn[2]=-distance;pointIn[3]=1f
+        val faceAction=action==Action.PRESS || action==Action.GLASS_CRASH
+        pointIn[0]=room.actor.x*xRange
+        pointIn[1]=actorY+(if(faceAction).88f*pose.squash else .66f)*size
+        pointIn[2]=-distance;pointIn[3]=1f
         Matrix.multiplyMV(pointClip,0,vp,0,pointIn,0)
         val clipW=pointClip[3]
-        if(vertices>0 && pose.contact>.01f && clipW>near && abs(pointClip[0])<=clipW && abs(pointClip[1])<=clipW){
+        val onScreen=clipW>near && abs(pointClip[0])<=clipW && abs(pointClip[1])<=clipW
+        val isCrack=action==Action.GLASS_CRASH
+        if(!isCrack || pose.contact<=.01f)glassPinned=false
+        if(isCrack && pose.contact>.01f && !glassPinned){
+            glassX=if(onScreen)(.5f+.5f*pointClip[0]/clipW).coerceIn(.12f,.88f) else .5f
+            glassY=if(onScreen)(.5f+.5f*pointClip[1]/clipW).coerceIn(.42f,.86f) else .58f
+            glassPinned=true
+        }
+        if(vertices>0 && pose.contact>.01f && (onScreen || isCrack)){
             glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA)
             glUseProgram(contactProgram);glBindBuffer(GL_ARRAY_BUFFER,bgVbo)
             val attr=glGetAttribLocation(contactProgram,"aPos");glEnableVertexAttribArray(attr);glVertexAttribPointer(attr,2,GL_FLOAT,false,8,0)
-            glUniform2f(glGetUniformLocation(contactProgram,"uPoint"),(.5f+.5f*pointClip[0]/clipW),(.5f+.5f*pointClip[1]/clipW))
+            glUniform2f(glGetUniformLocation(contactProgram,"uPoint"),if(isCrack)glassX else .5f+.5f*pointClip[0]/clipW,if(isCrack)glassY else .5f+.5f*pointClip[1]/clipW)
             glUniform1f(glGetUniformLocation(contactProgram,"uAspect"),aspect)
             glUniform1f(glGetUniformLocation(contactProgram,"uStrength"),pose.contact)
             glUniform1f(glGetUniformLocation(contactProgram,"uTime"),time)
-            glUniform1i(glGetUniformLocation(contactProgram,"uPress"),if(action==Action.PRESS)1 else 0)
+            glUniform1i(glGetUniformLocation(contactProgram,"uEffect"),if(isCrack)2 else if(action==Action.PRESS)1 else 0)
             glDrawArrays(GL_TRIANGLE_STRIP,0,4);glDisableVertexAttribArray(attr);glBindBuffer(GL_ARRAY_BUFFER,0);glDisable(GL_BLEND)
         }
     }

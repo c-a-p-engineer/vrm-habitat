@@ -1,6 +1,7 @@
 package io.github.capengineer.vrmhabitat
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.app.WallpaperManager
 import android.content.ComponentName
 import android.content.Intent
@@ -77,6 +78,7 @@ class MainActivity : Activity() {
         scene=SceneStore.read(this)
         roomItems=RoomStore.read(this)
         render=RenderLoop(applicationContext){msg->runOnUiThread{if(!isDestroyed&&::status.isInitialized)status.text=words("描画エラー：","Rendering error: ")+msg.take(160)}}
+        render.roomTheme(RoomStore.theme(this))
         val shell=column().apply{setBackgroundColor(base)}
         shell.setOnApplyWindowInsetsListener{v,insets->
             @Suppress("DEPRECATION")
@@ -122,9 +124,9 @@ class MainActivity : Activity() {
         previewSlot.addView(preview,FrameLayout.LayoutParams((dp(previewHeight)*previewRatio).toInt(),-1,Gravity.CENTER))
         card.addView(previewSlot,LinearLayout.LayoutParams(-1,dp(previewHeight)))
         gap(card,10)
-        status=label(card,words("VRMを選んで、住人を迎えよう","Choose a VRM to welcome your character"),13f,muted).apply{accessibilityLiveRegion=View.ACCESSIBILITY_LIVE_REGION_POLITE}
+        status=label(card,words("お部屋の住人を読み込み中…","Loading your room companion…"),13f,muted).apply{accessibilityLiveRegion=View.ACCESSIBILITY_LIVE_REGION_POLITE}
         progress=ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal).apply{max=100;progressTintList=ColorStateList.valueOf(accent);visibility=View.GONE;card.addView(this)}
-        gap(card,8);choose=addButton(card,words("＋ VRMを選ぶ","＋ Choose VRM")){pick("*/*",PICK_MODEL)}
+        gap(card,8);choose=addButton(card,words("住人を選ぶ","Choose a companion")){showModelPicker()}
         content.addView(card);gap(content,18)
         val tabRow=line();val names=if(jp())listOf("行動","カメラ","サイズ","質感","道具") else listOf("Actions","Camera","Size","Style","Toys")
         tabs=names.mapIndexed{i,n->control(n,i==0){switchTab(i)}.also{tabRow.addView(it,LinearLayout.LayoutParams(0,dp(48),1f).apply{marginEnd=if(i==names.lastIndex)0 else dp(6)})}}
@@ -152,13 +154,13 @@ class MainActivity : Activity() {
             0->{
                 label(section,words("住人と遊ぶ","Play with your character"),17f,ink,true);gap(section,5)
                 label(section,words("プレビューで動きを試す。壁紙は自動で行動します。","Try a move in preview. Wallpaper plays automatically."),13f,muted);gap(section,12)
-                chips(section,if(jp())listOf("自動","待機","散歩","ジャンプ","回転","ダンス","睡眠","伸び","喜ぶ","奥へ探索","接近","かくれんぼ","脱出","ノック","張り付く","こちらを見る","道具で遊ぶ") else listOf("Auto","Idle","Walk","Jump","Spin","Dance","Sleep","Stretch","Cheer","Explore","Approach","Peek","Escape","Knock","Press","Look","Play"),action.ordinal,3){action=Action.entries[it];render.action(action)}
+                chips(section,if(jp())listOf("自動","待機","散歩","ジャンプ","回転","ダンス","睡眠","伸び","喜ぶ","奥へ探索","接近","かくれんぼ","脱出","ノック","顔をぺたん","こちらを見る","道具で遊ぶ","突進・ヒビ") else listOf("Auto","Idle","Walk","Jump","Spin","Dance","Sleep","Stretch","Cheer","Explore","Approach","Peek","Escape","Knock","Face press","Look","Play","Dash & crack"),action.ordinal,3){action=Action.entries[it];render.action(action)}
             }
             1->{
                 label(section,words("カメラの構図","Camera framing"),17f,ink,true);gap(section,5)
-                label(section,words("指紋マークを避けるには「上に寄せる」か、上下・左右を調整。壁紙にも反映します。","Use Lifted or adjust the frame to leave space for the lock-screen fingerprint icon. Wallpaper uses the same settings."),13f,muted);gap(section,10)
-                chips(section,if(jp())listOf("正面","上に寄せる","斜め左","斜め右")else listOf("Front","Lifted","Left","Right"),CameraFraming.presets.indexOf(scene.camera),2){
-                    update(scene.copy(camera=CameraFraming.presets[it]));switchTab(1)
+                label(section,words("指紋マークを避けるには「指紋を避ける」か、上下・左右を調整。壁紙にも反映します。","Use Fingerprint clearance or adjust the frame to leave space for the lock-screen fingerprint icon. Wallpaper uses the same settings."),13f,muted);gap(section,10)
+                chips(section,if(jp())listOf("正面","上に寄せる","斜め左","斜め右","指紋を避ける")else listOf("Front","Lifted","Left","Right","Fingerprint clearance"),(CameraFraming.presets+CameraFraming.lockScreenSafe).indexOf(scene.camera),2){
+                    update(scene.copy(camera=(CameraFraming.presets+CameraFraming.lockScreenSafe)[it]));switchTab(1)
                 }
                 val pct={v:Int->"%+d%%".format(Locale.ROOT,v)}
                 val deg={v:Int->"%+d°".format(Locale.ROOT,v)}
@@ -188,7 +190,7 @@ class MainActivity : Activity() {
             }
         }
     }
-    private fun toyName(k:ToyKind)=when(k){ToyKind.BLOCK->words("積み木","Block");ToyKind.BALL->words("ボール","Ball");ToyKind.PLUSH->words("ぬいぐるみ","Plush");ToyKind.IMPORTED->words("読み込んだ道具","Imported prop")}
+    private fun toyName(k:ToyKind)=when(k){ToyKind.BLOCK->words("積み木","Block");ToyKind.BALL->words("ボール","Ball");ToyKind.PLUSH->words("ぬいぐるみ","Plush");ToyKind.IMPORTED->words("読み込んだ道具","Imported prop");ToyKind.CUPCAKE->words("カップケーキ","Cupcake");ToyKind.DUCK->words("アヒル","Duck");ToyKind.STAR->words("星のクッション","Star cushion");ToyKind.GIFT->words("プレゼント箱","Gift box")}
     private fun saveToys(items:List<RoomItem>){roomItems=items;RoomStore.write(this,items);render.room(items,importedProp)}
     private fun addToy(k:ToyKind){
         if(roomItems.size>=RoomWorld.MAX_ITEMS){status.text=words("道具は最大8個です","Up to eight toys");return}
@@ -197,11 +199,16 @@ class MainActivity : Activity() {
         selectedToy=id;saveToys(roomItems+v);switchTab(4)
     }
     private fun toyPanel(){
+        label(section,words("3Dの部屋","3D room"),17f,ink,true)
+        val themes=RoomTheme.entries
+        chips(section,listOf(words("ローズ寝室","Rose bedroom"),words("ミント喫茶室","Mint tearoom"),words("月夜の読書室","Moon library")),RoomStore.theme(this).ordinal,2){val v=themes[it];RoomStore.writeTheme(this,v);render.roomTheme(v);switchTab(4)}
+        gap(section,8)
         label(section,words("おもちゃ箱","Toy box"),17f,ink,true)
         label(section,words("3Dの部屋で遊べます。配置は最大8個、壁紙にも保存されます。","Play in the 3D room. Up to eight toys; layout also saved for wallpaper."),12f,muted);gap(section,8)
         addButton(section,words("3Dの部屋で遊ぶ","Play in 3D room"),true){action=Action.AUTO;render.action(action);render.play()}
         gap(section,6)
-        chips(section,listOf(toyName(ToyKind.BLOCK),toyName(ToyKind.BALL),toyName(ToyKind.PLUSH)),-1,3){addToy(ToyKind.entries[it])}
+        val builtIns=ToyKind.entries.filter{it!=ToyKind.IMPORTED}
+        chips(section,builtIns.map(::toyName),-1,2){addToy(builtIns[it])}
         addButton(section,words("＋ GLB道具を読み込む","＋ Import GLB prop")){pick("*/*",PICK_PROP)}
         if(importedProp!=null&&roomItems.none{it.kind==ToyKind.IMPORTED})addButton(section,words("保存した道具を置く","Place saved prop")){addToy(ToyKind.IMPORTED)}
         gap(section,8);label(section,words("配置済みの道具","Placed toys"),14f,ink,true)
@@ -239,9 +246,44 @@ class MainActivity : Activity() {
             startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply{addCategory(Intent.CATEGORY_OPENABLE);this.type=type;addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)},code)
         }catch(_:android.content.ActivityNotFoundException){status.setText(R.string.read_error)}
     }
+    private fun showModelPicker() {
+        if (busy) return
+        val models = BuiltInModel.entries
+        val hasSaved = ModelStore.hasCustom(this)
+        val labels = models.map { words(it.japanese, it.english) }.toMutableList()
+        if (hasSaved) labels.add(words("保存済みのVRM", "Saved imported VRM"))
+        labels.add(words("ファイルからVRMを読み込む…", "Import a VRM file…"))
+        val wanted = ModelStore.activeBuiltIn(this)
+        val selected = if (wanted != null) models.indexOf(wanted) else if (hasSaved) models.size else -1
+        AlertDialog.Builder(this)
+            .setTitle(words("お部屋の住人", "Your room companion"))
+            .setSingleChoiceItems(labels.toTypedArray(), selected) { dialog, index ->
+                dialog.dismiss()
+                if (index == labels.lastIndex) { pick("*/*", PICK_MODEL); return@setSingleChoiceItems }
+                setBusy(true)
+                progress.isIndeterminate = true
+                status.text = words("お部屋の住人を読み込み中…", "Loading your room companion…")
+                worker.execute {
+                    val result = runCatching {
+                        if (index < models.size) ModelStore.selectBuiltIn(applicationContext, models[index])
+                        else ModelStore.selectSavedCustom(applicationContext)
+                    }
+                    runOnUiThread {
+                        if (!isDestroyed && !isFinishing) {
+                            result.fold(::show) { e ->
+                                status.text = words("読み込み失敗：", "Load failed: ") + (e.message?.take(160) ?: "")
+                            }
+                            setBusy(false)
+                        }
+                    }
+                }
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
     private fun show(g:Geometry){
         render.model(g);hasModel=true;apply.isEnabled=true;apply.alpha=1f
-        choose.text=words("VRMを変更","Change VRM")
+        choose.text=words("住人を変更","Change companion")
         status.text=words("準備完了 · ","Ready · ")+g.triangleCount.toString()+words(" 三角形"," triangles")+if(g.rig!=null)words(" · 骨格あり"," · Rigged")else ""
     }
     private fun setBusy(value:Boolean){busy=value;choose.isEnabled=!value;apply.isEnabled=!value&&hasModel;apply.alpha=if(apply.isEnabled)1f else .45f;progress.visibility=if(value)View.VISIBLE else View.GONE}
