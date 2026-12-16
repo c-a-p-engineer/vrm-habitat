@@ -48,10 +48,10 @@ class HumanoidRig(private val pivots:FloatArray,private val parents:IntArray){
 object JointMotion{
     fun rotation(bone:String,t:Float,a:Action):FloatArray{
         val s=if(bone.startsWith("left"))1f else -1f
-        val wave=sin(t*5.5f)*s
+        val wave=sin(t*(if (a==Action.GLASS_CRASH) 15f else 5.5f))*s
         var x=0f;var y=0f;var z=0f
         when(a){
-            Action.WANDER,Action.EXPLORE,Action.APPROACH,Action.PEEK -> when{
+            Action.WANDER,Action.EXPLORE,Action.APPROACH,Action.PEEK,Action.GLASS_CRASH -> when{
                 bone.endsWith("UpperLeg")->x=25f*wave
                 bone.endsWith("LowerLeg")->x=20f*max(0f,-wave)
                 bone.endsWith("Foot")->x=-8f*wave

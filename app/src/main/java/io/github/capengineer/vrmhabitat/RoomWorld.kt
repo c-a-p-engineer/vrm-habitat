@@ -2,7 +2,11 @@ package io.github.capengineer.vrmhabitat
 import kotlin.math.*
 import kotlin.random.Random
 
-enum class ToyKind(val size:Float){BLOCK(.24f),BALL(.28f),PLUSH(.38f),IMPORTED(.36f)}
+enum class ToyKind(val size:Float){BLOCK(.24f),BALL(.28f),PLUSH(.38f),IMPORTED(.36f),CUPCAKE(.36f),DUCK(.34f),STAR(.38f),GIFT(.34f)}
+enum class RoomTheme {
+    ROSE, MINT, MOON;
+    companion object { fun fromSaved(value:String?)=RoomTheme.entries.firstOrNull{it.name==value} ?: RoomTheme.ROSE }
+}
 data class RoomPoint(val x:Float,val d:Float)
 data class RoomItem(val id:Long,val kind:ToyKind,val x:Float=0f,val d:Float=6f,val elevation:Float=0f){
     fun point()=RoomPoint(x,d)

@@ -26,10 +26,11 @@ class RenderLoop(private val context:Context,private val onError:(String)->Unit=
     private var settings=SceneStore.read(context)
     private var visible=false
     private var width=0;private var height=0
+    private val tumble=OrientationTumble()
     private val director=HabitatDirector(SystemClock.elapsedRealtime())
+    private var selectedRoomTheme=RoomStore.theme(context)
     private val roomPlay=RoomPlay(SystemClock.elapsedRealtime())
     private var props:Geometry?=null
-    private var automatic=true
     private var layoutItems=emptyList<RoomItem>()
     private var lastFrame=0L
     private var light=settings.light()
@@ -55,12 +56,16 @@ class RenderLoop(private val context:Context,private val onError:(String)->Unit=
         eglSurface=eglCreateWindowSurface(display,config[0],surface,intArrayOf(EGL_NONE),0)
         check(eglSurface!=EGL_NO_SURFACE&&eglMakeCurrent(display,eglSurface,eglSurface,eglContext))
         eglSwapInterval(display,1)
-        scene=GpuScene().also{it.init();it.upload(geometry);if(props!=null)it.uploadProp(props)}
+        scene=GpuScene().also{it.init();it.setRoomTheme(selectedRoomTheme);it.upload(geometry);if(props!=null)it.uploadProp(props)}
     }
     fun model(g:Geometry?)=submit{geometry=g;scene?.upload(g);schedule()}
     fun settings(s:SceneSettings)=submit{settings=s;light=s.light();lightAt=0;schedule()}
-    fun visible(v:Boolean)=submit{visible=v;lastFrame=0L;schedule()}
-    fun action(a:Action)=submit{automatic=a==Action.AUTO;director.select(a);if(a==Action.PLAY)roomPlay.request()else roomPlay.cancel();schedule()}
+    fun visible(v:Boolean)=submit{visible=v;if(!v)tumble.clear();lastFrame=0L;schedule()}
+    fun rotation(quarterTurns:Int,wallVisible:Boolean)=submit{
+        tumble.observe(quarterTurns,SystemClock.elapsedRealtime(),wallVisible);schedule()
+    }
+    fun action(a:Action)=submit{director.select(a);if(a==Action.PLAY)roomPlay.request()else roomPlay.cancel();schedule()}
+    fun roomTheme(theme:RoomTheme)=submit{selectedRoomTheme=theme;scene?.setRoomTheme(theme);schedule()}
     fun room(items:List<RoomItem>,prop:Geometry?)=submit{
         if(items!=layoutItems){layoutItems=items.toList();roomPlay.replace(layoutItems)}
         if(props!==prop){props=prop;scene?.uploadProp(prop)};schedule()
@@ -85,9 +90,9 @@ class RenderLoop(private val context:Context,private val onError:(String)->Unit=
             val room=run{
                 val factor=HabitatSpace.perspectiveScale(move.pose.depth)
                 val x=HabitatSpace.centerX(settings.layout().centerX(move.pose.x),move.pose.edge,.35f)*2f/factor
-                roomPlay.advance(dt,move,automatic&&geometry!=null,RoomPoint(x,6f/factor),(.20f*settings.layout().scaleFactor()).coerceIn(.12f,.44f))
+                roomPlay.advance(dt,move,director.isAutomatic()&&geometry!=null,RoomPoint(x,6f/factor),(.20f*settings.layout().scaleFactor()).coerceIn(.12f,.44f))
             }
-            sc.draw(width,height,room.pose,settings,light,room.time,room.action,room)
+            sc.draw(width,height,room.pose,settings,light,room.time,room.action,room,tumble.at(now))
             check(eglSwapBuffers(display,eglSurface)){"EGL swap failed"}
             if(visible&&!closed)handler.postDelayed(frame,(33-(SystemClock.elapsedRealtime()-now)).coerceAtLeast(5))
         }catch(e:Exception){fail(e)}

@@ -21,8 +21,9 @@ class HabitatDirector(seed:Long=0L){
     private var touchAge=10f
     private var previous=Pose(0f,0f,0f,1f)
     private var last=previous
+    fun isAutomatic()=forced==Action.AUTO
     fun select(action:Action){
-        if(forced==action)return
+        if(forced==action && action!=Action.GLASS_CRASH)return
         forced=action
         pendingLook=false
         start(if(action==Action.AUTO)Action.IDLE else action)
@@ -48,6 +49,7 @@ class HabitatDirector(seed:Long=0L){
             Action.PEEK->8f
             Action.ESCAPE->8f
             Action.PRESS,Action.KNOCK->6f
+            Action.GLASS_CRASH->5.2f
             Action.LOOK->4f
             Action.SLEEP->10f
             else->5f+random.nextFloat()*3f
@@ -57,7 +59,8 @@ class HabitatDirector(seed:Long=0L){
         val dt=ModelLayout.safe(seconds,0f,.25f,0f)
         elapsed+=dt;attention=(attention-dt).coerceAtLeast(0f);touchAge+=dt
         if(elapsed>=duration){
-            val next=if(forced!=Action.AUTO)forced else if(pendingLook){pendingLook=false;Action.LOOK}
+            val next=if(forced==Action.GLASS_CRASH){forced=Action.AUTO;Action.IDLE}
+                else if(forced!=Action.AUTO)forced else if(pendingLook){pendingLook=false;Action.LOOK}
                 else choices.filter{it!=chosen}.let{it[random.nextInt(it.size)]}
             start(next)
         }
@@ -70,7 +73,7 @@ class HabitatDirector(seed:Long=0L){
             gazeYaw=(p.gazeYaw+toward*30f*look).coerceIn(-38f,38f),
             gazePitch=(p.gazePitch+(targetY-.5f)*44f*look).coerceIn(-28f,28f),
             yaw=if(chosen==Action.LOOK) toward*.45f else p.yaw,
-            jump=max(p.jump,if(touchAge<1.2f&&forced!=Action.AUTO)sin(touchAge*PI.toFloat()/1.2f)*.14f else 0f))
+            jump=max(p.jump,if(touchAge<1.2f&&forced!=Action.AUTO&&forced!=Action.GLASS_CRASH&&forced!=Action.PRESS)sin(touchAge*PI.toFloat()/1.2f)*.14f else 0f))
         // Blend spatial transforms rather than teleporting at action changes.
         last=mix(previous,desired,blend)
         return HabitatFrame(chosen,elapsed,last)
@@ -104,8 +107,22 @@ class HabitatDirector(seed:Long=0L){
                     lift=.30f*bump(q,.45f,.65f),contact=.30f*e*abs(sin(t*8f)))
                 Action.KNOCK->Pose(0f,0f,0f,1f,depth=.72f*bump(q,.25f,.75f),
                     contact=bump(q,.30f,.67f)*max(0f,sin(t*8f)).pow(5))
-                Action.PRESS->Pose(0f,0f,0f,1f,depth=.95f*bump(q,.28f,.72f),wide=1f+.035f*e,
-                    contact=.7f*bump(q,.30f,.68f))
+                Action.PRESS->{
+                    val press=window(q,.29f,.40f)*(1f-window(q,.65f,.82f))
+                    val approach=window(q,.04f,.32f)*(1f-window(q,.72f,.97f))
+                    Pose(0f,0f,walk*(1f-press),1f-.065f*press,depth=.86f*approach,wide=1f+.10f*press,
+                        contact=.94f*press,gazePitch=-3f*press)
+                }
+                Action.GLASS_CRASH->{
+                    val run=window(q,0f,.08f)*(1f-window(q,.30f,.37f))
+                    val approach=window(q,.025f,.32f)*(1f-window(q,.39f,.78f))
+                    val impact=window(q,.35f,.38f)*(1f-window(q,.53f,.78f))
+                    val recoil=window(q,.36f,.44f)*(1f-window(q,.45f,.72f))
+                    val flash=window(q,.35f,.377f)*(1f-window(q,.39f,.45f))
+                    Pose(0f,0f,abs(sin(t*22f))*.048f*run+.055f*recoil,
+                        1f-.10f*flash,roll=s*.11f*recoil,wide=1f+.12f*flash,
+                        depth=.90f*approach-.20f*recoil,contact=impact)
+                }
                 Action.LOOK->Pose(0f,0f,0f,1f,roll=.12f*sin(t*1.8f)*e,depth=.27f*e)
                 else->{
                     val b=Behavior.pose(t,10f,a)
