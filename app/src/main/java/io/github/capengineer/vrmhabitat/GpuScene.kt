@@ -1,9 +1,7 @@
 package io.github.capengineer.vrmhabitat
 
-import android.graphics.Bitmap
 import android.graphics.Color
 import android.opengl.GLES20.*
-import android.opengl.GLUtils
 import android.opengl.Matrix
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -12,9 +10,7 @@ import kotlin.math.*
 /** GLES2 flat geometry renderer. Mesh buffers are uploaded only on model changes. */
 class GpuScene {
     private var modelProgram=0
-    private var bgProgram=0
     private var contactProgram=0
-    private var modelRadius=.4f
     private var vbo=0
     private var roomVbo=0
     private var roomVertices=0
@@ -23,13 +19,15 @@ class GpuScene {
     private val actorMatrix=FloatArray(16)
     private val handWorld=FloatArray(4)
     private var bgVbo=0
-    private var texture=0
     private var vertices=0
     private var rig:HumanoidRig?=null
     private val identityPalette=FloatArray(HumanoidRig.COUNT*16).also{for(i in 0 until HumanoidRig.COUNT)Matrix.setIdentityM(it,i*16)}
-    private var imageAspect=1f
     private val m=FloatArray(16)
     private val p=FloatArray(16)
+    private val view=FloatArray(16)
+    private val vp=FloatArray(16)
+    private val pointIn=FloatArray(4)
+    private val pointClip=FloatArray(4)
     private val mvp=FloatArray(16)
     private fun shader(kind:Int,source:String):Int{
         val id=glCreateShader(kind);glShaderSource(id,source);glCompileShader(id)
@@ -86,18 +84,6 @@ class GpuScene {
               float exposure=uStyle==3?1.0:(0.84+0.16*uLight);
               vec3 linear=shaded*exposure+pow(clamp(vEmission,0.0,1.0),vec3(2.2));
               gl_FragColor=vec4(pow(clamp(linear,0.0,1.0),vec3(1.0/2.2)),1.0);}""")
-        bgProgram=program(
-            """attribute vec2 aPos; varying vec2 uv; void main(){gl_Position=vec4(aPos,0.0,1.0);uv=aPos*0.5+0.5;}""",
-            """precision mediump float; varying vec2 uv; uniform int uPreset; uniform float uLight;
-            uniform sampler2D uImage; uniform vec2 uCrop; uniform int uHasImage;
-            void main(){vec3 c=mix(vec3(0.98,0.94,0.78),vec3(0.62,0.88,0.92),uv.y);
-              if(uPreset==0){float ground=0.25+0.05*sin(uv.x*9.0);if(uv.y<ground)c=mix(vec3(0.37,0.69,0.50),vec3(0.67,0.85,0.59),uv.y/ground);}
-              if(uPreset==1){c=vec3(0.94,0.83,0.74);if(uv.y<0.25)c=mix(vec3(0.48,0.30,0.21),vec3(0.74,0.57,0.39),uv.y*4.0);else if(uv.x>0.60&&uv.x<0.89&&uv.y>0.58&&uv.y<0.83)c=vec3(0.61,0.82,0.92);}
-              if(uPreset==2){c=mix(vec3(0.20,0.11,0.34),vec3(0.03,0.05,0.16),uv.y);vec2 cell=floor(uv*vec2(47.0,73.0));float h=fract(sin(dot(cell,vec2(127.1,311.7)))*43758.54);if(h>0.96&&length(fract(uv*vec2(47.0,73.0))-0.5)<0.10)c=vec3(0.96,0.94,0.83);}
-              if(uPreset==3){c=mix(vec3(1.0,0.65,0.34),vec3(0.43,0.38,0.74),uv.y);if(uv.y<0.23)c=vec3(0.38,0.31,0.42);}
-              if(uHasImage==1){vec2 q=vec2((uv.x-0.5)*uCrop.x+0.5,1.0-uv.y*uCrop.y);c=texture2D(uImage,q).rgb;}
-              if(uPreset!=2)c=mix(vec3(0.07,0.10,0.25),c,uLight);
-              gl_FragColor=vec4(c,1.0);}""")
         contactProgram=program(
             """attribute vec2 aPos; varying vec2 uv; void main(){gl_Position=vec4(aPos,0.0,1.0);uv=aPos*0.5+0.5;}""",
             """precision mediump float; varying vec2 uv; uniform vec2 uPoint; uniform float uAspect;
@@ -127,9 +113,6 @@ class GpuScene {
         vertices=0
         rig=g?.rig
         if(g==null)return
-        val a=g.xyz
-        modelRadius=.1f
-        for(i in a.indices step 3)modelRadius=max(modelRadius,sqrt(a[i]*a[i]+a[i+2]*a[i+2]))
         vertices=uploadMesh(g,vbo)
     }
     private fun uploadMesh(g:Geometry,bufferId:Int):Int{
@@ -160,50 +143,32 @@ class GpuScene {
         check(glGetError()==GL_NO_ERROR){"GPU model upload failed"}
         return g.triangleCount*3
     }
-    fun uploadImage(bitmap:Bitmap?){
-        if(texture!=0){glDeleteTextures(1,intArrayOf(texture),0);texture=0}
-        if(bitmap==null)return
-        val ids=IntArray(1);glGenTextures(1,ids,0);texture=ids[0]
-        imageAspect=bitmap.width.toFloat()/bitmap.height
-        glBindTexture(GL_TEXTURE_2D,texture)
-        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR)
-        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE)
-        GLUtils.texImage2D(GL_TEXTURE_2D,0,bitmap,0);glBindTexture(GL_TEXTURE_2D,0)
-    }
-    fun draw(w:Int,h:Int,pose:Pose,settings:SceneSettings,light:Float,time:Float,action:Action,room:RoomFrame?=null){
+    fun draw(w:Int,h:Int,pose:Pose,settings:SceneSettings,light:Float,time:Float,action:Action,room:RoomFrame){
         if(w<1||h<1)return
         val aspect=w.toFloat()/h
-        glViewport(0,0,w,h);glClearColor(0f,0f,0f,1f);glClear(GL_COLOR_BUFFER_BIT or GL_DEPTH_BUFFER_BIT)
-        glDisable(GL_DEPTH_TEST);glUseProgram(bgProgram);glBindBuffer(GL_ARRAY_BUFFER,bgVbo)
-        val a=glGetAttribLocation(bgProgram,"aPos");glEnableVertexAttribArray(a);glVertexAttribPointer(a,2,GL_FLOAT,false,8,0)
-        glUniform1i(glGetUniformLocation(bgProgram,"uPreset"),settings.backdrop.ordinal)
-        glUniform1f(glGetUniformLocation(bgProgram,"uLight"),light)
-        glUniform1i(glGetUniformLocation(bgProgram,"uHasImage"),if(texture!=0)1 else 0)
-        glActiveTexture(GL_TEXTURE0);glBindTexture(GL_TEXTURE_2D,texture);glUniform1i(glGetUniformLocation(bgProgram,"uImage"),0)
-        val cropX=min(1f,aspect/imageAspect);val cropY=min(1f,imageAspect/aspect)
-        glUniform2f(glGetUniformLocation(bgProgram,"uCrop"),cropX,cropY)
-        glDrawArrays(GL_TRIANGLE_STRIP,0,4);glDisableVertexAttribArray(a)
+        glViewport(0,0,w,h)
+        glClearColor(.82f*light,.70f*light,.77f*light,1f);glClear(GL_COLOR_BUFFER_BIT or GL_DEPTH_BUFFER_BIT)
         glEnable(GL_DEPTH_TEST);glDepthFunc(GL_LEQUAL);glUseProgram(modelProgram)
         val xRange=maxOf(1f,aspect);val yRange=xRange/aspect
-        val distance=room?.actor?.d?:6f/HabitatSpace.perspectiveScale(pose.depth)
-        val factor=6f/distance
+        val distance=room.actor.d
         val near=.12f
-        Matrix.frustumM(p,0,-xRange*near/6f,xRange*near/6f,-yRange*near/6f,yRange*near/6f,near,40f)
-        Matrix.setIdentityM(m,0)
         val layout=settings.layout()
+        val camera=settings.camera.projection(xRange,yRange,near,layout.y)
+        Matrix.frustumM(p,0,camera.left,camera.right,camera.bottom,camera.top,near,40f)
+        Matrix.setIdentityM(view,0)
+        Matrix.translateM(view,0,0f,0f,-6f)
+        Matrix.rotateM(view,0,-settings.camera.pitch,1f,0f,0f)
+        Matrix.rotateM(view,0,-settings.camera.yaw,0f,1f,0f)
+        Matrix.translateM(view,0,0f,0f,6f)
+        Matrix.multiplyMM(vp,0,p,0,view,0)
         val unit=min(xRange,yRange)
-        val size=min(xRange*1.46f,yRange*1.30f)*layout.scaleFactor()*(if(room!=null).68f else 1f)
+        val size=min(xRange*1.46f,yRange*1.30f)*layout.scaleFactor()*.68f
         val floor=-.64f*yRange
-        if(room!=null){
-            initRoom();Matrix.setIdentityM(m,0);Matrix.translateM(m,0,0f,floor,0f);Matrix.scaleM(m,0,xRange,yRange,1f)
-            drawMesh(roomVbo,roomVertices,identityPalette,0,light)
-        }
+        initRoom();Matrix.setIdentityM(m,0);Matrix.translateM(m,0,0f,floor,0f);Matrix.scaleM(m,0,xRange,yRange,1f)
+        drawMesh(roomVbo,roomVertices,identityPalette,0,light)
         Matrix.setIdentityM(m,0)
-        val projectedRadius=modelRadius*size*factor/(2f*xRange)
-        val cx=HabitatSpace.centerX(layout.centerX(pose.x),pose.edge,projectedRadius)
-        val foot=HabitatSpace.footY(layout.footY(),pose.depth,pose.lift)
-        if(room!=null)Matrix.translateM(m,0,room.actor.x*xRange,floor+pose.jump*size+pose.lift*.8f*yRange,-distance)
-        else Matrix.translateM(m,0,cx*xRange*2f/factor,(1f-2f*foot)*yRange/factor+pose.jump*size,-distance)
+        val actorY=floor+pose.jump*size+pose.lift*.8f*yRange
+        Matrix.translateM(m,0,room.actor.x*xRange,actorY,-distance)
         Matrix.rotateM(m,0,pose.roll*180f/PI.toFloat(),0f,0f,1f)
         Matrix.rotateM(m,0,pose.yaw*180f/PI.toFloat()+if(rig==null)pose.gazeYaw else 0f,0f,1f,0f)
         if(rig==null)Matrix.rotateM(m,0,pose.gazePitch*.35f,1f,0f,0f)
@@ -211,7 +176,7 @@ class GpuScene {
         m.copyInto(actorMatrix)
         val palette=rig?.palette(time,action,pose)?:identityPalette
         if(vertices>0)drawMesh(vbo,vertices,palette,settings.style.ordinal,light)
-        if(room!=null){
+        run {
             for(item in room.items){
                 val k=item.kind.ordinal;val count=toyVertices[k]
                 if(count==0)continue
@@ -227,11 +192,14 @@ class GpuScene {
             }
         }
         glDisable(GL_DEPTH_TEST)
-        if(pose.contact>.01f){
+        pointIn[0]=room.actor.x*xRange;pointIn[1]=actorY+.66f*size;pointIn[2]=-distance;pointIn[3]=1f
+        Matrix.multiplyMV(pointClip,0,vp,0,pointIn,0)
+        val clipW=pointClip[3]
+        if(vertices>0 && pose.contact>.01f && clipW>near && abs(pointClip[0])<=clipW && abs(pointClip[1])<=clipW){
             glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA)
             glUseProgram(contactProgram);glBindBuffer(GL_ARRAY_BUFFER,bgVbo)
             val attr=glGetAttribLocation(contactProgram,"aPos");glEnableVertexAttribArray(attr);glVertexAttribPointer(attr,2,GL_FLOAT,false,8,0)
-            glUniform2f(glGetUniformLocation(contactProgram,"uPoint"),(.5f+cx).coerceIn(.03f,.97f),(1f-foot+size*factor/(2f*yRange)*.66f).coerceIn(.07f,.93f))
+            glUniform2f(glGetUniformLocation(contactProgram,"uPoint"),(.5f+.5f*pointClip[0]/clipW),(.5f+.5f*pointClip[1]/clipW))
             glUniform1f(glGetUniformLocation(contactProgram,"uAspect"),aspect)
             glUniform1f(glGetUniformLocation(contactProgram,"uStrength"),pose.contact)
             glUniform1f(glGetUniformLocation(contactProgram,"uTime"),time)
@@ -241,7 +209,7 @@ class GpuScene {
     }
     private fun drawMesh(id:Int,count:Int,palette:FloatArray,style:Int,light:Float){
         if(count<=0)return
-        Matrix.multiplyMM(mvp,0,p,0,m,0)
+        Matrix.multiplyMM(mvp,0,vp,0,m,0)
         glUniformMatrix4fv(glGetUniformLocation(modelProgram,"uMvp"),1,false,mvp,0)
         glUniformMatrix4fv(glGetUniformLocation(modelProgram,"uModel"),1,false,m,0)
         glUniform1i(glGetUniformLocation(modelProgram,"uStyle"),style)
@@ -258,9 +226,7 @@ class GpuScene {
     fun release(){
         if(vbo!=0)glDeleteBuffers(2,intArrayOf(vbo,bgVbo),0)
         if(roomVbo!=0){glDeleteBuffers(1,intArrayOf(roomVbo),0);glDeleteBuffers(toyVbos.size,toyVbos,0)}
-        if(texture!=0)glDeleteTextures(1,intArrayOf(texture),0)
         if(modelProgram!=0)glDeleteProgram(modelProgram)
-        if(bgProgram!=0)glDeleteProgram(bgProgram)
         if(contactProgram!=0)glDeleteProgram(contactProgram)
     }
 }
