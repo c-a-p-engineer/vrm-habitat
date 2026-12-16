@@ -10,6 +10,22 @@ class RoomWorldTest{
         val p=RoomWorld.move(RoomPoint(0f,6f),RoomPoint(.4f,7f),2f,.2f)
         assertEquals(.4f,p.x,.001f);assertEquals(7f,p.d,.001f)
     }
+    @Test fun looseToyBlocksMotionAndSpawnFindsClearFloor(){
+        val toys=listOf(RoomItem(1,ToyKind.GIFT,0f,6f))
+        val spawn=RoomWorld.spawn(RoomPoint(0f,6f),.22f,toys)
+        assertTrue(RoomWorld.clear(spawn,.22f,toys))
+        val p=RoomWorld.move(RoomPoint(0f,5f),RoomPoint(0f,7f),4f,.22f,toys)
+        assertTrue(RoomWorld.clear(p,.22f,toys))
+        assertTrue(p.d<5.6f)
+        assertEquals(7f,RoomWorld.move(RoomPoint(0f,5f),RoomPoint(0f,7f),4f,.22f,toys,1L).d,.001f)
+    }
+    @Test fun standingAndReleaseLeaveRoomForBody(){
+        val ball=RoomItem(1,ToyKind.BALL,.15f,6.2f)
+        val stand=RoomWorld.standBeside(ball,.32f,listOf(ball))!!
+        assertTrue(RoomWorld.clear(stand,.32f,listOf(ball)))
+        val dest=RoomWorld.putDown(stand,.32f,ball,listOf(ball))
+        assertTrue(RoomWorld.clear(stand,.32f,listOf(ball.copy(x=dest.x,d=dest.d))))
+    }
     @Test fun placementClamps(){
         val i=RoomWorld.safeItem(RoomItem(1,ToyKind.BALL,Float.NaN,99f,2f))
         assertEquals(0f,i.x,0f);assertEquals(7.4f,i.d,0f);assertEquals(0f,i.elevation,0f)
@@ -32,6 +48,13 @@ class RoomWorldTest{
         repeat(150){val f=play.advance(.1f,base,false,RoomPoint(0f,6f),.2f);if(f.items.any{it.elevation>.2f})stacked=true}
         assertTrue(stacked)
     }
+    @Test fun rugIsRaisedButOnlyWithinItsFootprint(){
+        for(theme in RoomTheme.entries){
+            assertTrue(RoomMeshes.rugHeight(theme,0f,6.1f) in .025f..0.04f)
+            assertEquals(0f,RoomMeshes.rugHeight(theme,1.5f,6.1f),0f)
+            assertEquals(0f,RoomMeshes.rugHeight(theme,0f,9f),0f)
+        }
+    }
     @Test fun generatedMeshesHaveTriangles(){
         assertTrue(RoomMeshes.room().triangleCount>100)
         for(k in ToyKind.entries){val g=RoomMeshes.toy(k);assertTrue(g.triangleCount>0);assertEquals(g.triangleCount*9,g.xyz.size)}
@@ -42,7 +65,7 @@ class RoomWorldTest{
         for(t in RoomTheme.entries)assertEquals(t,RoomTheme.fromSaved(t.name))
         val meshes=RoomTheme.entries.map{RoomMeshes.room(it)}
         assertEquals(3,meshes.size)
-        assertTrue(meshes.all{it.triangleCount in 1..5000&&it.xyz.all{v->v.isFinite()}})
+        assertTrue(meshes.all{it.triangleCount in 1..14000&&it.xyz.all{v->v.isFinite()}})
         assertEquals(3,meshes.map{it.xyz.contentHashCode()}.distinct().size)
     }
 }

@@ -15,7 +15,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 /** Owns all EGL/GLES state on one render thread, shared by preview and wallpaper. */
-class RenderLoop(private val context:Context,private val onError:(String)->Unit={}){
+class RenderLoop(private val context:Context,private val lockScreenActive:()->Boolean={false},private val onError:(String)->Unit={}){
     private val thread=HandlerThread("HabitatGL").apply{start()}
     private val handler=Handler(thread.looper)
     private var display:EGLDisplay=EGL_NO_DISPLAY
@@ -35,6 +35,8 @@ class RenderLoop(private val context:Context,private val onError:(String)->Unit=
     private var lastFrame=0L
     private var light=settings.light()
     private var lightAt=0L
+    private var lockScreen=false
+    private var lockCheckAt=Long.MIN_VALUE
     @Volatile private var closed=false
     private val frame=Runnable{draw()}
     private fun submit(block:()->Unit){if(!closed)handler.post{try{block()}catch(e:Exception){fail(e)}}}
@@ -60,7 +62,7 @@ class RenderLoop(private val context:Context,private val onError:(String)->Unit=
     }
     fun model(g:Geometry?)=submit{geometry=g;scene?.upload(g);schedule()}
     fun settings(s:SceneSettings)=submit{settings=s;light=s.light();lightAt=0;schedule()}
-    fun visible(v:Boolean)=submit{visible=v;if(!v)tumble.clear();lastFrame=0L;schedule()}
+    fun visible(v:Boolean)=submit{visible=v;if(!v)tumble.clear();lastFrame=0L;lockCheckAt=Long.MIN_VALUE;schedule()}
     fun rotation(quarterTurns:Int,wallVisible:Boolean)=submit{
         tumble.observe(quarterTurns,SystemClock.elapsedRealtime(),wallVisible);schedule()
     }
@@ -83,6 +85,9 @@ class RenderLoop(private val context:Context,private val onError:(String)->Unit=
         val sc=scene?:return
         val now=SystemClock.elapsedRealtime()
         try{
+            if(now>=lockCheckAt){
+                lockScreen=lockScreenActive();lockCheckAt=now+100L
+            }
             if(now-lightAt>15000){light=settings.light();lightAt=now}
             val dt=if(lastFrame==0L)0f else (now-lastFrame)/1000f
             lastFrame=now
@@ -92,7 +97,7 @@ class RenderLoop(private val context:Context,private val onError:(String)->Unit=
                 val x=HabitatSpace.centerX(settings.layout().centerX(move.pose.x),move.pose.edge,.35f)*2f/factor
                 roomPlay.advance(dt,move,director.isAutomatic()&&geometry!=null,RoomPoint(x,6f/factor),(.20f*settings.layout().scaleFactor()).coerceIn(.12f,.44f))
             }
-            sc.draw(width,height,room.pose,settings,light,room.time,room.action,room,tumble.at(now))
+            sc.draw(width,height,room.pose,settings,light,room.time,room.action,room,tumble.at(now),lockScreen)
             check(eglSwapBuffers(display,eglSurface)){"EGL swap failed"}
             if(visible&&!closed)handler.postDelayed(frame,(33-(SystemClock.elapsedRealtime()-now)).coerceAtLeast(5))
         }catch(e:Exception){fail(e)}

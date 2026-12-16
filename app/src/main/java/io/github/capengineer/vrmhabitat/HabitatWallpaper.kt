@@ -1,5 +1,6 @@
 package io.github.capengineer.vrmhabitat
 
+import android.app.KeyguardManager
 import android.hardware.display.DisplayManager
 import android.os.Handler
 import android.os.Looper
@@ -13,7 +14,11 @@ class HabitatWallpaper:WallpaperService(){
     override fun onCreateEngine():Engine=HabitatEngine()
     private inner class HabitatEngine:Engine(){
         private val worker=Executors.newSingleThreadExecutor()
-        private val render=RenderLoop(applicationContext)
+        private val keyguard by lazy { getSystemService(KeyguardManager::class.java) }
+        // Query the display state, not biometric UI. Preview is explicitly exempt.
+        private val render=RenderLoop(applicationContext,lockScreenActive={
+            !isPreview && runCatching { keyguard?.isKeyguardLocked ?: true }.getOrDefault(true)
+        })
         @Volatile private var ended=false
         private var loaded=false
         private var wallVisible=false

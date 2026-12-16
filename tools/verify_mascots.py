@@ -57,4 +57,4 @@ for path in sorted(BASE.glob("*.vrm")):
     assert 100<tri<20000
     assert len(bone_uses)>=6
     print(f"{path.name}: {len(raw):,} bytes, {tri:,} triangles, {len(bone_uses)} weighted joints")
-assert [p.name for p in sorted(BASE.glob("*.vrm"))]==["cat.vrm","doll.vrm","rabbit.vrm","slime.vrm"]
+assert [p.name for p in sorted(BASE.glob("*.vrm"))]==["cat.vrm","rabbit.vrm","slime.vrm"]
