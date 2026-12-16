@@ -92,10 +92,10 @@ class Avatar:
         for q in (points[0],points[-1]):
             self.egg(col,q,(r,r,r),b,n=10,m=6)
     def face(self,large=False):
-        z=.354 if self.flavor=='doll' else (.385 if not large else .435)
+        z=.385 if not large else .435
         y=.934 if not large else .79
         x=.169 if not large else .143
-        iris={'cat':'603C69','rabbit':'61527D','slime':'176775','doll':'51446F'}[self.flavor]
+        iris={'cat':'603C69','rabbit':'61527D','slime':'176775'}[self.flavor]
         for s in (-1,1):
             self.egg('3B294A',(s*x,y,z),(.069,.088,.038),n=20)
             self.egg(iris,(s*x,y-.014,z+.031),(.042,.055,.019),n=18)
@@ -150,30 +150,6 @@ class Avatar:
             self.egg('C7F0C6',(0,.668,.268),(.045,.042,.027),'chest')
             for s in (-1,1):
                 self.egg('8EC9B3',(s*.047,.611,.229),(.030,.066,.025),'chest',roll=s*.47)
-        elif self.flavor=='doll':
-            skin,cream,ink,teal,red='FFE0C5','FFF4D8','4F3655','428A85','E77286'
-            for sign,side in [(-1,'right'),(1,'left')]:
-                self.egg(teal,(sign*.307,.597,.014),(.101,.097,.091),side+'UpperArm',roll=sign*.52)
-                self.egg(skin,(sign*.372,.529,.027),(.075,.091,.074),side+'LowerArm',roll=sign*.62)
-                self.egg(skin,(sign*.434,.465,.049),(.081,.082,.083),side+'Hand')
-                self.egg(cream,(sign*.148,.265,.000),(.085,.132,.084),side+'UpperLeg')
-                self.egg(cream,(sign*.154,.173,.016),(.084,.108,.084),side+'LowerLeg')
-                self.egg(ink,(sign*.170,.076,.073),(.114,.076,.143),side+'Foot',n=18)
-            self.egg(teal,(0,.413,0),(.299,.259,.230),'hips',taper=.44,n=22,m=14)
-            self.egg(teal,(0,.600,0),(.245,.174,.166),'spine',n=20)
-            self.egg(cream,(0,.450,.232),(.148,.140,.048),'spine')
-            for y in (.583,.637):
-                self.egg('FFC973',(0,y,.178),(.025,.025,.017),'spine',n=12,m=8)
-            self.egg(ink,(0,.955,-.107),(.423,.347,.334),n=22)
-            self.egg(skin,(0,.920,.060),(.360,.315,.328),n=24,m=15)
-            for sign in (-1,1):
-                self.egg(ink,(sign*.315,.930,.109),(.102,.261,.224),roll=sign*.11,n=20)
-            self.egg(ink,(-.118,1.166,.207),(.254,.112,.153),roll=.30,n=20)
-            self.egg('61436B',(.148,1.151,.209),(.194,.091,.147),roll=-.25,n=20)
-            # Ribbon, not cat ears: two short lobes and a center knot.
-            for sign in (-1,1):
-                self.egg(red,(.022+sign*.081,1.279,.152),(.084,.050,.037),roll=sign*.38,n=18)
-            self.egg('FF9D9D',(.022,1.285,.172),(.036,.044,.036),n=16)
         else:
             teal,sky,pale='70D5BD','9DEBD1','D6FFF0'
             # Low raindrop silhouette; paddles and feet still follow the shared humanoid motions.
@@ -229,5 +205,5 @@ class Avatar:
         print(path.name, len(out), sum(len(v[3])//3 for v in self.a.values()), 'triangles')
 if __name__=='__main__':
     TARGET.mkdir(parents=True,exist_ok=True)
-    for flavor,title in [('cat','Moon Mochi Cat'),('rabbit','Peach Bunny'),('slime','Mint Sprout Slime'),('doll','Ribbon Pocket Doll')]:
+    for flavor,title in [('cat','Moon Mochi Cat'),('rabbit','Peach Bunny'),('slime','Mint Sprout Slime')]:
         Avatar(flavor,title).save()

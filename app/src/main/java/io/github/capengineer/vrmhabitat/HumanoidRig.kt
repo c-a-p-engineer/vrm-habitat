@@ -10,6 +10,20 @@ class HumanoidRig(private val pivots:FloatArray,private val parents:IntArray){
     private val local=FloatArray(16)
     private val done=BooleanArray(COUNT)
     private val active=BooleanArray(COUNT)
+    private val restArmRoll=FloatArray(COUNT).also { roll ->
+        for(side in listOf("left","right")){
+            val shoulder=NAMES.indexOf(side+"UpperArm")
+            val elbow=NAMES.indexOf(side+"LowerArm")
+            val wrist=NAMES.indexOf(side+"Hand")
+            if(parents[shoulder]<0||parents[elbow]!=shoulder||parents[wrist]!=elbow)continue
+            roll[shoulder]=ArmRestPose.roll(
+                pivots[elbow*3]-pivots[shoulder*3],
+                pivots[elbow*3+1]-pivots[shoulder*3+1],
+                pivots[elbow*3+2]-pivots[shoulder*3+2],
+                pivots[wrist*3]-pivots[elbow*3]
+            )
+        }
+    }
     fun palette(time:Float, action:Action,pose:Pose=Pose(0f,0f,0f,1f)):FloatArray{
         done.fill(false);active.fill(false)
         Matrix.setIdentityM(matrices,0);done[0]=true
@@ -27,7 +41,11 @@ class HumanoidRig(private val pivots:FloatArray,private val parents:IntArray){
             val head=if(NAMES[i]=="head")1f else if(NAMES[i]=="neck").25f else 0f
             Matrix.rotateM(local,0,r[0]*pose.blend+pose.gazePitch*head,1f,0f,0f)
             Matrix.rotateM(local,0,r[1]*pose.blend+pose.gazeYaw*head,0f,1f,0f)
-            Matrix.rotateM(local,0,r[2]*pose.blend,0f,0f,1f)
+            // Rest correction is independent of motion intensity. Reach poses already
+            // specify an arm angle from the T-pose; do not add a full drop to them.
+            val drop=restArmRoll[i]
+            val armRoll=drop+(drop*(ArmRestPose.correctionWeight(a)-1f)+r[2])*pose.blend
+            Matrix.rotateM(local,0,armRoll,0f,0f,1f)
             Matrix.translateM(local,0,-x,-y,-z)
             if(parent==i)local.copyInto(matrices,i*16) else Matrix.multiplyMM(matrices,i*16,matrices,parent*16,local,0)
             active[i]=false;done[i]=true
@@ -45,6 +63,30 @@ class HumanoidRig(private val pivots:FloatArray,private val parents:IntArray){
         const val COUNT=22
     }
 }
+internal object ArmRestPose {
+    /** Lower T/A-pose arms only. More angled authored arms (e.g. starter mascots)
+     * are already near their intended resting silhouette. */
+    fun roll(dx:Float,dy:Float,dz:Float,wristDx:Float):Float{
+        val horizontal=abs(dx)
+        if(horizontal<0.01f||abs(dz)>horizontal*0.65f||wristDx*dx<=0f)return 0f
+        val elevation=atan2(dy,horizontal)*180f/PI.toFloat()
+        if(elevation !in -32f..25f)return 0f
+        // Smoothly taper correction around the A-pose boundary so that rigs with
+        // mildly asymmetric bind angles don't acquire an abrupt side mismatch.
+        val gate=((elevation+32f)/14f).coerceIn(0f,1f)
+        return -sign(dx)*(67f+elevation)*gate
+    }
+
+    fun correctionWeight(action:Action):Float=when(action){
+        Action.KNOCK,Action.PRESS,Action.PLAY->0f
+        Action.CHEER->0.28f
+        Action.STRETCH->0.30f
+        Action.DANCE,Action.ESCAPE->0.55f
+        Action.JUMP,Action.SPIN->0.80f
+        else->1f
+    }
+}
+
 object JointMotion{
     fun rotation(bone:String,t:Float,a:Action):FloatArray{
         val s=if(bone.startsWith("left"))1f else -1f

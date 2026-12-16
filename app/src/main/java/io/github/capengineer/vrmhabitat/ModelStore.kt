@@ -9,8 +9,7 @@ import java.io.FileNotFoundException
 enum class BuiltInModel(val asset: String, val japanese: String, val english: String) {
     CAT("cat.vrm", "お月見ねこ", "Moon Mochi Cat"),
     RABBIT("rabbit.vrm", "桃色うさぎ", "Peach Bunny"),
-    SLIME("slime.vrm", "ミントの芽スライム", "Mint Sprout Slime"),
-    DOLL("doll.vrm", "リボンのポケット人形", "Ribbon Pocket Doll");
+    SLIME("slime.vrm", "ミントの芽スライム", "Mint Sprout Slime");
 }
 
 object ModelStore {
@@ -30,7 +29,9 @@ object ModelStore {
             false
         }
     @Synchronized fun activeBuiltIn(context: Context): BuiltInModel? =
-        BuiltInModel.entries.firstOrNull { it.name == source(context) }
+        source(context).let { key ->
+            if (key == CUSTOM) null else BuiltInModel.entries.firstOrNull { it.name == key } ?: BuiltInModel.CAT
+        }
 
     private fun readBuiltIn(context: Context, model: BuiltInModel): Geometry =
         context.assets.open("mascots/${model.asset}").use {

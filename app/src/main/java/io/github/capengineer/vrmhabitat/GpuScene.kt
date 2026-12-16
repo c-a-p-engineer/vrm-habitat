@@ -18,6 +18,20 @@ class GpuScene {
     private val toyVbos=IntArray(ToyKind.entries.size)
     private val toyVertices=IntArray(ToyKind.entries.size)
     private val actorMatrix=FloatArray(16)
+    // Per-influence rest bounds are computed once at upload. Their transformed union
+    // encloses positive weighted skin positions without CPU skinning each frame.
+    private class Bounds {
+        val lo=FloatArray(3){Float.POSITIVE_INFINITY}
+        val hi=FloatArray(3){Float.NEGATIVE_INFINITY}
+        fun include(xyz:FloatArray,offset:Int){
+            for(k in 0..2){val v=xyz[offset+k];lo[k]=min(lo[k],v);hi[k]=max(hi[k],v)}
+        }
+    }
+    private var actorBounds=emptyArray<Bounds>()
+    private val boundActorVP=FloatArray(16)
+    private val boundBoneVP=FloatArray(16)
+    private var wasLockScreen=false
+    private var activeRoomTheme=RoomTheme.ROSE
     private val handWorld=FloatArray(4)
     private var bgVbo=0
     private var vertices=0
@@ -139,6 +153,7 @@ class GpuScene {
         for(k in ToyKind.entries){toyVbos[k.ordinal]=ids[k.ordinal+1];if(k!=ToyKind.IMPORTED)toyVertices[k.ordinal]=uploadMesh(RoomMeshes.toy(k),toyVbos[k.ordinal])}
     }
     fun setRoomTheme(value:RoomTheme){
+        activeRoomTheme=value
         if(value==selectedRoomTheme)return
         selectedRoomTheme=value
         if(roomVbo!=0)roomVertices=uploadMesh(RoomMeshes.room(value),roomVbo)
@@ -147,7 +162,19 @@ class GpuScene {
     fun upload(g:Geometry?){
         vertices=0
         rig=g?.rig
+        actorBounds=if(g==null)emptyArray() else Array(if(g.rig==null)1 else HumanoidRig.COUNT){Bounds()}
         if(g==null)return
+        val joints=g.joints;val weights=g.weights
+        for(i in 0 until g.xyz.size/3){
+            var included=false
+            if(actorBounds.size>1&&joints!=null&&weights!=null){
+                for(k in 0..3){
+                    val j=joints[i*4+k].toInt()
+                    if(j in actorBounds.indices&&weights[i*4+k]>0f){actorBounds[j].include(g.xyz,i*3);included=true}
+                }
+            }
+            if(!included)actorBounds[0].include(g.xyz,i*3)
+        }
         vertices=uploadMesh(g,vbo)
     }
     private fun uploadMesh(g:Geometry,bufferId:Int):Int{
@@ -178,7 +205,7 @@ class GpuScene {
         check(glGetError()==GL_NO_ERROR){"GPU model upload failed"}
         return g.triangleCount*3
     }
-    internal fun draw(w:Int,h:Int,pose:Pose,settings:SceneSettings,light:Float,time:Float,action:Action,room:RoomFrame,tumble:OrientationTumble.Frame=OrientationTumble.Frame()){
+    internal fun draw(w:Int,h:Int,pose:Pose,settings:SceneSettings,light:Float,time:Float,action:Action,room:RoomFrame,tumble:OrientationTumble.Frame=OrientationTumble.Frame(),lockScreen:Boolean=false){
         if(w<1||h<1)return
         val aspect=w.toFloat()/h
         glViewport(0,0,w,h)
@@ -199,7 +226,7 @@ class GpuScene {
         val unit=min(xRange,yRange)
         val size=min(xRange*1.46f,yRange*1.30f)*layout.scaleFactor()*.68f
         val floor=-.64f*yRange
-        val actorY=floor+pose.jump*size+pose.lift*.8f*yRange
+        val actorY=floor+RoomMeshes.rugHeight(activeRoomTheme,room.actor.x,distance)*yRange+pose.jump*size+pose.lift*.8f*yRange
         // Push in on the face during contact while keeping it above the lower-center UI.
         if(vertices>0 && action==Action.PRESS && pose.contact>.01f){
             pointIn[0]=room.actor.x*xRange;pointIn[1]=actorY+.88f*size*pose.squash
@@ -219,8 +246,6 @@ class GpuScene {
                 Matrix.multiplyMM(vp,0,p,0,view,0)
             }
         }
-        initRoom();Matrix.setIdentityM(m,0);Matrix.translateM(m,0,0f,floor,0f);Matrix.scaleM(m,0,xRange,yRange,1f)
-        drawMesh(roomVbo,roomVertices,identityPalette,0,light)
         Matrix.setIdentityM(m,0)
         val rolling=tumble.radians!=0f && action!=Action.PRESS && action!=Action.GLASS_CRASH
         val rollX=if(rolling)(room.actor.x+tumble.slide).coerceIn(-.72f,.72f) else room.actor.x
@@ -236,7 +261,16 @@ class GpuScene {
         Matrix.scaleM(m,0,size*pose.wide,size*pose.squash,size)
         m.copyInto(actorMatrix)
         val palette=rig?.palette(time,action,pose)?:identityPalette
-        if(vertices>0)drawMesh(vbo,vertices,palette,settings.style.ordinal,light)
+        if(lockScreen!=wasLockScreen){glassPinned=false;wasLockScreen=lockScreen}
+        if(lockScreen&&vertices>0)fitLockScreen(palette)
+        initRoom();Matrix.setIdentityM(m,0);Matrix.translateM(m,0,0f,floor,0f);Matrix.scaleM(m,0,xRange,yRange,1f)
+        drawMesh(roomVbo,roomVertices,identityPalette,0,light)
+        if(vertices>0){
+            actorMatrix.copyInto(m)
+            if(lockScreen)lockScissor(w,h)
+            drawMesh(vbo,vertices,palette,settings.style.ordinal,light)
+            if(lockScreen)glDisable(GL_SCISSOR_TEST)
+        }
         run {
             for(item in room.items){
                 val k=item.kind.ordinal;val count=toyVertices[k]
@@ -247,9 +281,12 @@ class GpuScene {
                     val hand=rig?.handPosition(palette)?:floatArrayOf(.25f,.55f,.15f,1f)
                     Matrix.multiplyMV(handWorld,0,actorMatrix,0,hand,0)
                     Matrix.translateM(m,0,handWorld[0],handWorld[1]-s*.45f,handWorld[2]+s*.12f)
-                }else Matrix.translateM(m,0,item.x*xRange,floor+item.elevation*unit,-item.d)
+                }else Matrix.translateM(m,0,item.x*xRange,floor+RoomMeshes.rugHeight(activeRoomTheme,item.x,item.d)*yRange+item.elevation*unit,-item.d)
                 Matrix.scaleM(m,0,s,s,s)
+                val clipHeld=lockScreen&&room.held==item.id&&vertices>0
+                if(clipHeld)lockScissor(w,h)
                 drawMesh(toyVbos[k],count,identityPalette,0,light)
+                if(clipHeld)glDisable(GL_SCISSOR_TEST)
             }
         }
         glDisable(GL_DEPTH_TEST)
@@ -265,9 +302,11 @@ class GpuScene {
         if(isCrack && pose.contact>.01f && !glassPinned){
             glassX=if(onScreen)(.5f+.5f*pointClip[0]/clipW).coerceIn(.12f,.88f) else .5f
             glassY=if(onScreen)(.5f+.5f*pointClip[1]/clipW).coerceIn(.42f,.86f) else .58f
+            if(lockScreen)glassY=glassY.coerceIn(1f-LockScreenFraming.CLIP_BOTTOM+.08f,1f-LockScreenFraming.CLIP_TOP-.08f)
             glassPinned=true
         }
         if(vertices>0 && pose.contact>.01f && (onScreen || isCrack)){
+            if(lockScreen)lockScissor(w,h)
             glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA)
             glUseProgram(contactProgram);glBindBuffer(GL_ARRAY_BUFFER,bgVbo)
             val attr=glGetAttribLocation(contactProgram,"aPos");glEnableVertexAttribArray(attr);glVertexAttribPointer(attr,2,GL_FLOAT,false,8,0)
@@ -277,6 +316,38 @@ class GpuScene {
             glUniform1f(glGetUniformLocation(contactProgram,"uTime"),time)
             glUniform1i(glGetUniformLocation(contactProgram,"uEffect"),if(isCrack)2 else if(action==Action.PRESS)1 else 0)
             glDrawArrays(GL_TRIANGLE_STRIP,0,4);glDisableVertexAttribArray(attr);glBindBuffer(GL_ARRAY_BUFFER,0);glDisable(GL_BLEND)
+            if(lockScreen)glDisable(GL_SCISSOR_TEST)
+        }
+    }
+    private fun lockScissor(w:Int,h:Int){
+        glEnable(GL_SCISSOR_TEST)
+        glScissor(0,LockScreenFraming.scissorBottom(h),w,LockScreenFraming.scissorHeight(h))
+    }
+    private fun fitLockScreen(palette:FloatArray){
+        Matrix.multiplyMM(boundActorVP,0,vp,0,actorMatrix,0)
+        var minY=Float.POSITIVE_INFINITY;var maxY=Float.NEGATIVE_INFINITY
+        for(j in actorBounds.indices){
+            val b=actorBounds[j]
+            if(!b.lo[0].isFinite())continue
+            Matrix.multiplyMM(boundBoneVP,0,boundActorVP,0,palette,j*16)
+            for(k in 0..7){
+                pointIn[0]=if((k and 1)==0)b.lo[0] else b.hi[0]
+                pointIn[1]=if((k and 2)==0)b.lo[1] else b.hi[1]
+                pointIn[2]=if((k and 4)==0)b.lo[2] else b.hi[2]
+                pointIn[3]=1f
+                Matrix.multiplyMV(pointClip,0,boundBoneVP,0,pointIn,0)
+                if(pointClip[3]<=.10f)return // Scissor still protects the UI for near-plane crossings.
+                val y=pointClip[1]/pointClip[3]
+                minY=min(minY,y);maxY=max(maxY,y)
+            }
+        }
+        val fit=LockScreenFraming.fit(minY,maxY)
+        if(fit.scale==1f&&fit.ndcY==0f)return
+        // Apply to the full scene so the feet and floor stay in the same apparent position.
+        for(k in 0..3){
+            val col=k*4
+            vp[col]*=fit.scale
+            vp[col+1]=fit.scale*vp[col+1]+fit.ndcY*vp[col+3]
         }
     }
     private fun drawMesh(id:Int,count:Int,palette:FloatArray,style:Int,light:Float){
