@@ -22,7 +22,7 @@ internal class IslandActionEmoji {
 
     companion object {
         const val SHOW_MS = 1650L
-        private val approvedGlyphs = "💤🌉👣☔✨🚣🌳🪓🪵🎣🍽🔥🐄🌿🌱🏠🔨⛏🐦🎈🛠🧭🐗💨🐝💢♥❤❗💡🫧🌧🏃🐟🌊🦀⚡🪨".codePoints().toArray().toSet()
+        private val approvedGlyphs = "💤🌉👣☔✨🚣🌳🪓🪵🎣🍽🔥🐄🌿🌱🏠🔨⛏🐦🎈🛠🧭🐗💨🐝💢♥❤❗💡🫧🌧🏃🐟🌊🦀⚡🪨🌸".codePoints().toArray().toSet()
 
         /** Return 0 unless the entire world bubble consists of 1–3 known emoji. */
         fun glyphCount(text: String): Int {
@@ -68,7 +68,7 @@ internal class IslandActionEmoji {
                 "LOOK_BIRDS" -> "🐦"
                 "TOY" -> "🎈"
                 "CLEAR_LAND", "MAKE_KNIFE" -> "🛠️"
-                "SURVEY" -> "🧭"
+                "SURVEY", "EXPLORE_FARBANK", "EXPLORE_GROVE" -> "🧭"
                 null, "READ_NEWS", "REST", "WANDER" -> null
                 else -> "🔨"
             }

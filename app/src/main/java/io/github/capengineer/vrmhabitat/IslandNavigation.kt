@@ -92,6 +92,7 @@ internal object IslandNavigation {
             val coastX=p.x-coast.x;val coastD=p.d-coast.d
             if(abs(coastX)<=6.09f&&coastD in SHORE_D..17.93f&&
                 !(boat&&abs(coastX+.40f)<.34f&&coastD in 12f..14.25f))return false
+            if(IslandRiver.isExtensionWater(p,PAD))return false
             val x=p.x-river.x;val d=p.d-river.d
             if(d in 1.9f..27.55f){
                 val i=floor((d-2f)/.88f).toInt().coerceIn(0,28)

@@ -5,7 +5,7 @@ internal object IslandSandbox {
         FIBER(1800), LEAF_SHELTER(3500), HUT_UPGRADE(4900), PLANT(2900), CLEAR_LAND(4300),
         CAVE_DIG(5000), BUILD_DOCK(5200), BUILD_BOAT(5300), BOAT_FISH(6300),
         DRIFTWOOD(2300), PEBBLES(2000), FIRST_FIRE(4300), MAKE_KNIFE(2400), COOK_FISH(4100), GATHER_LEAVES(2400), DRY_LEAVES(2400), SPLIT_STONE(3000),
-        CUT_STAKES(3200), BUILD_LEAN_TO(4400), HAUL_LOGS(3400), SAW_PLANKS(4800), FRAME_HUT(5200), BUILD_HEARTH(3000), GATHER_CLAY(2300), BUILD_STOVE(4400), GATHER_GRASS(2400), DRY_HAY(2500), REPAIR_HUT(4200), REPAIR_BRIDGE(3900), MEND_AXE(2400), DETOUR(1800), TILL_PLOT(3500), SOW_PLOT(2600), HARVEST_PLOT(2900) }
+        CUT_STAKES(3200), BUILD_LEAN_TO(4400), HAUL_LOGS(3400), SAW_PLANKS(4800), FRAME_HUT(5200), BUILD_HEARTH(3000), GATHER_CLAY(2300), BUILD_STOVE(4400), GATHER_GRASS(2400), DRY_HAY(2500), REPAIR_HUT(4200), REPAIR_BRIDGE(3900), MEND_AXE(2400), DETOUR(1800), TILL_PLOT(3500), SOW_PLOT(2600), HARVEST_PLOT(2900), EXPLORE_FARBANK(4200), EXPLORE_GROVE(4600) }
     enum class Site(val zone:HouseZone,val x:Float){ BEACH(HouseZone.SEA,-.47f), GARDEN(HouseZone.GARDEN,-.54f), FOREST(HouseZone.FOREST,.38f) }
     data class Spot(val zone:HouseZone,val point:RoomPoint)
     data class Entry(val day:Int,val task:Task,val zone:HouseZone,val minute:Int=0)
@@ -20,7 +20,8 @@ internal object IslandSandbox {
         val stakes:Int=0,val leaves:Int=0,val dryLeaves:Int=0,val sharpStone:Int=0,val islandMillis:Long=0,val driftLogs:Int=0,
         val fireRing:Boolean=false,val clay:Int=0,val stove:Boolean=false,val grass:Int=0,val hay:Int=0,
         val wear:IslandDurability.Wear=IslandDurability.Wear(),
-        val cultivation:IslandCultivation.State=IslandCultivation.State(),val claimedGifts:Set<IslandGifts.Gift> = emptySet()) {
+        val cultivation:IslandCultivation.State=IslandCultivation.State(),val claimedGifts:Set<IslandGifts.Gift> = emptySet(),
+        val farBankVisited:Boolean=false,val hiddenGroveVisited:Boolean=false) {
         val bridgeBuilt get()=bridgeStage==2
         val bridgeReady get()=bridgeBuilt&&!wear.bridgeClosed
         val axeUsable get()=axe&&!wear.axeDull
@@ -92,7 +93,9 @@ internal object IslandSandbox {
         if(s.forestStock<4&&s.groveDue==0L)c+=Task.PLANT
         if(s.axe&&s.site!=null&&!s.cleared&&s.count>=28)c+=Task.CLEAR_LAND
         if(s.cleared&&s.houseStage==3&&!s.upgraded&&s.logs>=3&&s.count>=120)c+=Task.HUT_UPGRADE
-        if(s.axe&&s.caveStage<2&&s.count>=70L+s.caveStage*55L)c+=Task.CAVE_DIG
+        if(s.axe&&s.caveStage<IslandPortal.OPEN_STAGE&&s.count>=70L+s.caveStage*26L)c+=Task.CAVE_DIG
+        if(!wet&&s.bridgeReady&&(!s.farBankVisited||s.count%19L==0L))c+=Task.EXPLORE_FARBANK
+        if(!wet&&s.caveStage==IslandPortal.OPEN_STAGE&&(!s.hiddenGroveVisited||s.count%23L==0L))c+=Task.EXPLORE_GROVE
         if(s.bridgeReady&&!s.dock&&s.logs>=2&&s.count>=95)c+=Task.BUILD_DOCK
         if(s.dock&&!s.boat&&s.logs>=3&&s.count>=150)c+=Task.BUILD_BOAT
         if(s.boat&&s.rawFish<3)c+=Task.BOAT_FISH
@@ -124,6 +127,9 @@ internal object IslandSandbox {
         val selection=when {
             (hungry||sinceEat>=9)&&s.food>0 -> Task.EAT
             (hungry||sinceEat>=9)&&s.food==0 -> if(s.hearth&&s.rawFish>0)Task.COOK_FISH else Task.FORAGE
+            !s.hiddenGroveVisited&&Task.EXPLORE_GROVE in c -> Task.EXPLORE_GROVE
+            !s.farBankVisited&&Task.EXPLORE_FARBANK in c -> Task.EXPLORE_FARBANK
+            Task.CAVE_DIG in c&&last!=Task.CAVE_DIG -> Task.CAVE_DIG
             buildFocus!=null -> buildFocus
             preferFeed&&Task.FEED_COW in c -> Task.FEED_COW
             s.count>0&&s.count%7L==0L&&last!=Task.WANDER -> Task.WANDER
@@ -178,7 +184,9 @@ internal object IslandSandbox {
             Task.HAUL_LOGS->if(s.elapsed>=1800L)stockpile(s)else if(s.driftLogs>0)
                 Spot(HouseZone.SEA,RoomPoint(-.68f,11.78f))else Spot(HouseZone.FOREST,RoomPoint(-.61f,7.60f))
             Task.FIBER,Task.PLANT,Task.GATHER_LEAVES->Spot(HouseZone.FOREST,RoomPoint(.44f,8.45f))
-            Task.CAVE_DIG->Spot(HouseZone.CAVE,if(s.caveStage==0)RoomPoint(.55f,9.35f)else RoomPoint(-.55f,11.65f))
+            Task.CAVE_DIG->Spot(HouseZone.CAVE,IslandPortal.excavation[s.caveStage.coerceIn(0,IslandPortal.excavation.lastIndex)])
+            Task.EXPLORE_FARBANK->Spot(HouseZone.RIVER,IslandFarBank.target(if(!s.farBankVisited)0 else (s.count%2).toInt()))
+            Task.EXPLORE_GROVE->Spot(HouseZone.HIDDEN_GROVE,IslandPortal.groveLookout)
             Task.MAKE_KNIFE,Task.SPLIT_STONE,Task.CUT_STAKES,Task.SAW_PLANKS->Spot(HouseZone.GARDEN,RoomPoint(.53f,7.45f))
             Task.FIRST_FIRE,Task.COOK_FISH,Task.BUILD_HEARTH,Task.BUILD_STOVE->Spot(site.zone,RoomPoint(.37f,7.21f))
             Task.GATHER_CLAY->Spot(HouseZone.RIVER,RoomPoint(-.42f,7.34f))
@@ -239,7 +247,12 @@ internal object IslandSandbox {
             Task.HUT_UPGRADE->if(s.houseStage==3&&s.cleared&&s.logs>=3)s.copy(upgraded=true,logs=s.logs-3)else s
             Task.PLANT->if(s.groveDue==0L&&s.forestStock<4)s.copy(replanted=(s.replanted+1).coerceAtMost(1_000_000),groveDue=s.count+13)else s
             Task.DRIFTWOOD->if(s.cutLogs<3)s.copy(cutLogs=s.cutLogs+1,driftLogs=s.driftLogs+1)else s
-            Task.CAVE_DIG->if(s.axe&&s.caveStage<2)s.copy(caveStage=s.caveStage+1,stone=(s.stone+2).coerceAtMost(3))else s
+            Task.CAVE_DIG->if(s.axe&&s.caveStage<IslandPortal.OPEN_STAGE)s.copy(caveStage=s.caveStage+1,stone=(s.stone+2).coerceAtMost(3))else s
+            Task.EXPLORE_FARBANK->if(s.bridgeBuilt)s.copy(farBankVisited=true,
+                wear=if(s.bridgeReady)s.wear.crossed() else s.wear,
+                food=(s.food+if(!s.farBankVisited)1 else 0).coerceAtMost(3))else s
+            Task.EXPLORE_GROVE->if(s.caveStage>=IslandPortal.OPEN_STAGE)s.copy(hiddenGroveVisited=true,
+                food=(s.food+if(!s.hiddenGroveVisited)1 else 0).coerceAtMost(3))else s
             Task.BUILD_DOCK->if(s.logs>=2&&s.bridgeReady)s.copy(dock=true,logs=s.logs-2)else s
             Task.BUILD_BOAT->if(s.logs>=3&&s.dock)s.copy(boat=true,logs=s.logs-3)else s
             Task.FISH,Task.BOAT_FISH->s.copy(rawFish=(s.rawFish+1).coerceAtMost(3))
@@ -280,16 +293,16 @@ internal object IslandSandbox {
         return grown.copy(active=null,elapsed=0L,cultivation=grown.cultivation.copy(activePlot=null),count=(s.count+1).coerceAtMost(1_000_000_000L),
             journal=(s.journal+Entry(day,a,target(s).zone,minute.coerceIn(0,1439))).takeLast(50))
     }
-    fun encode(s:State)=listOf("6",s.seed,s.site?.name?:"-",s.branch,s.stone,s.logs,s.food,s.axe,s.houseStage,s.bridgeStage,s.toy,
+    fun encode(s:State)=listOf("7",s.seed,s.site?.name?:"-",s.branch,s.stone,s.logs,s.food,s.axe,s.houseStage,s.bridgeStage,s.toy,
         s.active?.name?:"-",s.elapsed,s.count,s.journal.joinToString(";"){listOf(it.day,it.task.name,it.zone.name,it.minute).joinToString(",")},
         s.fiber,s.shelter,s.upgraded,s.forestStock,s.stoneStock,s.replanted,s.cleared,s.caveStage,s.dock,s.boat,
         s.groveDue,s.hearth,s.knife,s.rawFish,s.dryTinder,s.fireFailed,s.leanTo,s.framed,s.cutLogs,s.planks,s.stakes,s.leaves,s.dryLeaves,s.sharpStone,s.islandMillis,s.driftLogs,s.fireRing,s.clay,s.stove,s.grass,s.hay,s.wear.roof,s.wear.bridge,s.wear.axe,IslandCultivation.encode(s.cultivation),
-        s.cultivation.seeds,s.cultivation.activePlot?: "-",s.claimedGifts.map{it.name}.sorted().joinToString(",")).joinToString("|")
+        s.cultivation.seeds,s.cultivation.activePlot?: "-",s.claimedGifts.map{it.name}.sorted().joinToString(","),s.farBankVisited,s.hiddenGroveVisited).joinToString("|")
     fun decode(raw:String?):State?=runCatching {
         val p=raw?.takeIf{it.length<=6000}?.split('|')?:return null
         val legacy=p.size==15&&p[0]=="1"
         val v2=p.size in setOf(29,31)&&p[0]=="2"
-        require(legacy||v2||(p.size==41&&p[0]=="3")||(p.size==46&&p[0]=="4")||(p.size==49&&p[0]=="5")||(p.size==53&&p[0]=="6"))
+        require(legacy||v2||(p.size==41&&p[0]=="3")||(p.size==46&&p[0]=="4")||(p.size==49&&p[0]=="5")||(p.size==53&&p[0]=="6")||(p.size==55&&p[0]=="7"))
         fun <T> optional(value:String,read:(String)->T):T?=if(value=="-")null else read(value)
         val site=optional(p[2],Site::valueOf)
         val task=optional(p[11],Task::valueOf)
@@ -307,7 +320,7 @@ internal object IslandSandbox {
         else base.copy(fiber=p[15].toInt().also{require(it in 0..1)},shelter=p[16].toBooleanStrict(),
             upgraded=p[17].toBooleanStrict(),forestStock=p[18].toInt().also{require(it in 0..4)},
             stoneStock=p[19].toInt().also{require(it in 0..4)},replanted=p[20].toInt().also{require(it in 0..1_000_000)},
-            cleared=p[21].toBooleanStrict(),caveStage=p[22].toInt().also{require(it in 0..2)},
+            cleared=p[21].toBooleanStrict(),caveStage=p[22].toInt().also{require(it in 0..(if(p[0]=="7")IslandPortal.OPEN_STAGE else 2))},
             dock=p[23].toBooleanStrict(),boat=p[24].toBooleanStrict(),
             groveDue=p[25].toLong().also{require(it in 0L..1_000_000_013L)},hearth=p[26].toBooleanStrict(),
             knife=p[27].toBooleanStrict(),rawFish=p[28].toInt().also{require(it in 0..3)},
@@ -326,15 +339,16 @@ internal object IslandSandbox {
             stove=p.getOrNull(43)?.toBooleanStrict()?:false,
             grass=p.getOrNull(44)?.toInt()?.also{require(it in 0..2)}?:0,
             hay=p.getOrNull(45)?.toInt()?.also{require(it in 0..2)}?:0,
-            wear=if(p[0]=="5"||p[0]=="6")IslandDurability.Wear(
+            wear=if(p[0] in setOf("5","6","7"))IslandDurability.Wear(
                 roof=p[46].toInt().also{require(it in 0..IslandDurability.ROOF_WEAR_MAX)},
                 bridge=p[47].toInt().also{require(it in 0..IslandDurability.BRIDGE_WEAR_MAX)},
                 axe=p[48].toInt().also{require(it in 0..IslandDurability.AXE_HITS_MAX)}
             ) else IslandDurability.Wear(),
-            cultivation=if(p[0]=="6")IslandCultivation.State(IslandCultivation.decode(p[49]),
+            cultivation=if(p[0] in setOf("6","7"))IslandCultivation.State(IslandCultivation.decode(p[49]),
                 p[50].toInt().also{require(it in 0..IslandCultivation.SEED_CAP)},
                 optional(p[51]){v->v.toInt().also{require(it in 0 until IslandCultivation.SLOT_COUNT)}}) else IslandCultivation.State(),
-            claimedGifts=if(p[0]=="6")p[52].split(',').filter{it.isNotEmpty()}.map(IslandGifts.Gift::valueOf).toSet()
-                .also{require(IslandGifts.catalog.containsAll(it))} else emptySet())
+            claimedGifts=if(p[0] in setOf("6","7"))p[52].split(',').filter{it.isNotEmpty()}.map(IslandGifts.Gift::valueOf).toSet()
+                .also{require(IslandGifts.catalog.containsAll(it))} else emptySet(),
+            farBankVisited=p.getOrNull(53)?.toBooleanStrict()?:false,hiddenGroveVisited=p.getOrNull(54)?.toBooleanStrict()?:false)
     }.getOrNull()
 }

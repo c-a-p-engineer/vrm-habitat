@@ -18,14 +18,14 @@ void rock(M&m,double x,double y,double z,double rx,double ry,double rz,int id,in
  auto ring=[&](int i,bool up){double a=i*pi/3+.10*id,r=(up?.72:1.0)*(.86+.17*std::sin(i*2.73+id));return P{x+rx*r*std::cos(a)+(up?.13*rx:0),y+ry*(up?.70:.22)+.08*ry*std::sin(4*i+id),z+rz*r*std::sin(a)};};
  for(int i=0;i<6;i++){auto a=ring(i,0),b=ring(i+1,0),c=ring(i+1,1),d=ring(i,1);quad(m,a,d,c,b,(i+id)%3==0?tint:k);tri(m,d,{x+.14*rx,y+ry,z-.11*rz},c,tint);tri(m,a,b,{x,y,z},k);}
 }
-void arch(M&m,double z,double s,int k){
+void arch(M&m,double z,double s,int k,bool open=false){
  const double x=.02, base=.64*s,rx=.76*s,ry=.91*s;
  auto p=[&](int i,double q,double d){double a=pi*i/9;return P{x+q*rx*std::cos(a),base+q*ry*std::sin(a),d};};
- quad(m,{x-rx,0,z-.095},{x+rx,0,z-.095},p(0,1,z-.095),p(9,1,z-.095),0x171f2d);
+ if(!open)quad(m,{x-rx,0,z-.095},{x+rx,0,z-.095},p(0,1,z-.095),p(9,1,z-.095),0x171f2d);
  for(int i=0;i<9;i++){
   auto a=p(i,1,z),b=p(i+1,1,z),c=p(i+1,1.38+.09*std::sin((i+1)*3.7),z+.03),d=p(i,1.38+.09*std::sin(i*3.7),z+.03);
   quad(m,a,d,c,b,i%3==0?k:0x4d515a);quad(m,a,b,p(i+1,1,z-.56),p(i,1,z-.56),0x393c46);
-  tri(m,{x,base,z-.095},p(i,1,z-.095),p(i+1,1,z-.095),0x171f2d);
+  if(!open)tri(m,{x,base,z-.095},p(i,1,z-.095),p(i+1,1,z-.095),0x171f2d);
  }
  for(int side:{-1,1}){
   box(m,x+side*(rx+.15*s),0,z-.17,.34*s,base+.06,.48,k);
@@ -73,7 +73,8 @@ M inside(int stage=0){M m;
   if((i+side+2)%3==1 && !(stage>0&&side>0&&i>=4&&i<=6) && !(stage>1&&side<0&&i>=6&&i<=8))
    scree(m,side,1.30+.11*(i%3),-d+.18,i+9);
  }
- for(int i=0;i<7;i++)rock(m,-3.7+1.23*i,0,-14.1-(i%2)*.31,1.09,1.55+.39*(i%4),1.41,i+2,0x454250,0x625b6f);
+ for(int i=0;i<7;i++)if(stage<3||i<2||i>4)rock(m,-3.7+1.23*i,0,-14.1-(i%2)*.31,1.09,1.55+.39*(i%4),1.41,i+2,0x454250,0x625b6f);
+ if(stage>=3){arch(m,-14.3,1.08,0x6a686a,true);lamp(m,-1.15,-13.8);lamp(m,1.15,-13.8);box(m,0,0,-14.2,1.76,.018,1.65,0x746b66);}
  // One tiny mineral seam: no decorative line of lights or crystals in unworked stone.
  crystal(m,-1.93,-11.22,.38,1);
  if(stage<1){
@@ -97,6 +98,18 @@ M inside(int stage=0){M m;
  }
  return m;
 }
+M hiddenGrove(){M m;
+ box(m,0,-.19,-10,16,.19,19,0x69965c);
+ box(m,0,0,-8.2,1.7,.016,5.8,0xa5976d);
+ arch(m,-5.55,1.12,0x777369);
+ lamp(m,-1.20,-6.05);lamp(m,1.20,-6.05);
+ for(int i=0;i<8;i++){double x=(i%2?1:-1)*(2.1+.29*(i%3)),z=-7.5-i*.94;
+  box(m,x,0,z,.24,1.43,.30,0x71543c);rock(m,x,1.25,z,.82,1.25,.89,i+11,0x437c54,0x67a068);}
+ for(int i=0;i<5;i++)rock(m,-3.65+1.8*i,0,-15.6,.88,1.45+.22*(i%2),.82,i+18,0x72766a,0x9b9d7d);
+ for(int i=0;i<7;i++){double x=-1.65+i*.49,z=-11.67+.13*(i%3);
+  box(m,x,0,z,.10,.28,.10,0x679253);box(m,x,.24,z,.25,.15,.23,i%2?0xe49d75:0xf1d98b);}
+ rock(m,1.82,.012,-11.69,.64,.53,.46,63,0x7d8771,0xb5b989);
+ return m;}
 M mountainGate(){M m;arch(m,-11.8,1.04,0x5b5660);
  for(int side:{-1,1}){
   for(int i=0;i<3;i++)scree(m,side,1.11+.25*i,-11.15+.26*i,16+i,1.13);
@@ -124,5 +137,5 @@ internal object IslandCave {
   return Geometry(xyz,col,emissive=emissive)
  }
 )KT";
- emit("inside",inside());emit("insideOne",inside(1));emit("insideTwo",inside(2));std::cout<<" fun expansion(stage:Int):Geometry = when { stage >= 2 -> insideTwo(); stage >= 1 -> insideOne(); else -> inside() }\n";emit("mountainGate",mountainGate());emit("keepsake",keepsake());std::cout<<"}\n";
+ emit("inside",inside());emit("insideOne",inside(1));emit("insideTwo",inside(2));emit("insideThree",inside(3));emit("hiddenGrove",hiddenGrove());std::cout<<" fun expansion(stage:Int):Geometry = when { stage >= 3 -> insideThree(); stage >= 2 -> insideTwo(); stage >= 1 -> insideOne(); else -> inside() }\n";emit("mountainGate",mountainGate());emit("keepsake",keepsake());std::cout<<"}\n";
 }

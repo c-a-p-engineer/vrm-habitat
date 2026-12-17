@@ -1,6 +1,6 @@
 package io.github.capengineer.vrmhabitat
 
-enum class HouseZone { LIVING, BEDROOM, KITCHEN, GARDEN, FOREST, RIVER, SEA, MOUNTAIN, CAVE }
+enum class HouseZone { LIVING, BEDROOM, KITCHEN, GARDEN, FOREST, RIVER, SEA, MOUNTAIN, CAVE, HIDDEN_GROVE }
 enum class HomeActivity { BALL, PEEK, READ, GAME, GOODNIGHT, SLEEP, STRETCH, KITCHEN_REACH, BUTTERFLY, GARDEN_BALL, SUN, IDLE }
 
 data class HomeCue(val zone: HouseZone, val activity: HomeActivity, val target: RoomPoint,

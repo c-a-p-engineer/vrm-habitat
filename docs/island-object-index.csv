@@ -80,3 +80,6 @@
 山の奥,雪山,遠景の目印,屋外,IslandTerrain / BlockIslandMeshes,P19実機未確認
 屋外,手持ち松明,足元を照らす,晴れた夜に火が使える住民が徒歩移動,IslandLifeExtras / IslandTorch,P19実機未確認
 雨宿り,小石,遊び,雨宿りの余暇,IslandLifeExtras / IslandLeisure,P19実機未確認
+対岸,花あかりの原,新しい散策先,橋の先,IslandFarBank / BlockIslandMeshes,P21実機未確認
+洞窟の先,出口と隠れた森,別フィールド,第3段階の掘削後,IslandCave / IslandPortal,P21実機未確認
+山から海,湧き口・滝・河口,連続した川,屋外,IslandRiver / BlockIslandMeshes,P21実機未確認

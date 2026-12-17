@@ -6,7 +6,7 @@ import kotlin.math.sin
 internal object FieldTravel {
     val regions = listOf(HouseZone.GARDEN, HouseZone.FOREST, HouseZone.RIVER, HouseZone.SEA, HouseZone.MOUNTAIN)
     fun selection(raw: String?): HouseZone? = (regions+HouseZone.CAVE).firstOrNull { it.name.equals(raw, ignoreCase = true) }
-    fun isOutdoor(zone: HouseZone) = zone in regions
+    fun isOutdoor(zone: HouseZone) = zone in regions || zone==HouseZone.HIDDEN_GROVE
 
     private val routes = mapOf(
         HouseZone.GARDEN to listOf(RoomPoint(-.53f,5.8f),RoomPoint(.32f,6.2f),RoomPoint(.22f,7.6f),RoomPoint(-.58f,8.85f)),

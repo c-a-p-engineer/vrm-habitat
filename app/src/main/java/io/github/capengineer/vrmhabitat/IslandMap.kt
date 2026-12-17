@@ -127,6 +127,9 @@ internal class IslandMap(
         polygon(0xe4eee0,128f,64f,152f,26f,182f,63f,160f,56f,153f,68f,139f,57f)
         polygon(0x759891,166f,103f,202f,55f,234f,105f)
         polygon(0xe4eee0,190f,72f,202f,55f,216f,77f,202f,70f)
+        color(0x23575b);paint.textSize=11f
+        canvas.drawText(if(japanese)"水源" else "Spring",193f,88f,paint)
+        canvas.drawText(if(japanese)"河口" else "Estuary",298f,290f,paint)
         for(i in 0..5){
             val x=67f+(i%3)*25f+(i/3)*8f;val y=117f+(i/3)*31f
             polygon(0x487d5f,x-10f,y+18f,x,y-9f,x+10f,y+18f)

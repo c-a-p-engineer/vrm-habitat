@@ -56,6 +56,7 @@ internal object BlockIslandMeshes {
             }
             append(local.done(),IslandSurface.origin(zone))
         }
+        world.riverConnections()
         if(includeBridge)append(CppLife.bridge(),IslandSurface.origin(HouseZone.RIVER))
         return world.done()
     }
@@ -172,6 +173,26 @@ internal object BlockIslandMeshes {
             }
             patches(intArrayOf(0x719b7f,0x8db389,0x92ac80))
         }
+        fun riverConnections(){
+            for((i,reach) in IslandRiver.extensions.withIndex()){
+                val a=reach.start;val b=reach.end
+                val slope=b.elevation-a.elevation
+                quad(V(a.bank.left,a.elevation,-a.d),V(a.bank.right,a.elevation,-a.d),
+                    V(b.bank.right,b.elevation,-b.d),V(b.bank.left,b.elevation,-b.d),
+                    if(slope>.13f)0x9ad8de else if(i%3==0)0x69b8b9 else 0x61aeb4)
+                val fa=(a.bank.right-a.bank.left)*.21f
+                val fb=(b.bank.right-b.bank.left)*.21f
+                quad(V(a.bank.left+fa,a.elevation+.004f,-a.d),V(a.bank.left+fa*1.38f,a.elevation+.004f,-a.d),
+                    V(b.bank.left+fb*1.38f,b.elevation+.004f,-b.d),V(b.bank.left+fb,b.elevation+.004f,-b.d),0xa2d9dc)
+                if(slope>.13f){
+                    val t=.46f
+                    val d=a.d+(b.d-a.d)*t
+                    val y=a.elevation+slope*t
+                    val bank=reach.bank(d)?:continue
+                    block((bank.left+bank.right)*.5f,y+.009f,d,(bank.right-bank.left)*.77f,.015f,.045f,0xc4e9e7,.009f)
+                }
+            }
+        }
         fun river(){
             land(0xa8bf89)
             for(i in 0..28){
@@ -191,6 +212,10 @@ internal object BlockIslandMeshes {
             }
             for(i in 0..5){
                 solid(-2.9f+(i%3)*2.4f,0f,17.5f+i*.7f,2.0f,1.22f+(i%4)*.44f,1.95f,0x8cab98,.12f)
+            }
+            for (part in IslandFarBank.blocks) {
+                if(part.solid)foot(part.x,part.d,part.w,part.depth)
+                block(part.x,part.y,part.d,part.w,part.h,part.depth,part.color,part.edge,part.glow)
             }
         }
         fun sea(){

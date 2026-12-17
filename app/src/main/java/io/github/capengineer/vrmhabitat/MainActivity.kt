@@ -402,7 +402,7 @@ class MainActivity : Activity() {
     companion object{private const val PICK_MODEL=42}
     private fun zoneLabel(zone:HouseZone)=when(zone.name){
         "GARDEN"->words("庭","Garden");"FOREST"->words("森","Forest");"RIVER"->words("川","River")
-        "SEA"->words("浜","Beach");"MOUNTAIN"->words("山","Mountain");"CAVE"->words("洞窟","Cave")
+        "SEA"->words("浜","Beach");"MOUNTAIN"->words("山","Mountain");"CAVE"->words("洞窟","Cave");"HIDDEN_GROVE"->words("洞窟の先の森","Hidden grove")
         "BEDROOM"->words("寝室","Bedroom");"KITCHEN"->words("台所","Kitchen");else->words("小屋","Home")
     }
     private fun taskLabel(task:IslandSandbox.Task):String = when(task.name){
@@ -414,6 +414,7 @@ class MainActivity : Activity() {
         "BRIDGE_RAILS"->words("橋に手すりをつける","Add bridge railings");"TOY"->words("おもちゃを作る","Make a toy")
         "EAT"->words("ごはんを食べる","Eat");"FISH"->words("魚を釣る","Fish")
         "READ_NEWS"->words("漂流瓶を読む","Read a bottle note");"REST"->words("ひと休みする","Rest")
+        "EXPLORE_FARBANK"->words("対岸の花あかりの原を歩く","Explore the far-bank meadow");"EXPLORE_GROVE"->words("洞窟の先の森を歩く","Explore the hidden grove")
         "CROSS"->words("橋を渡る","Cross the bridge");"LOOK_BIRDS"->words("鳥を眺める","Watch birds")
         "FARM"->words("畑で野菜を育てる","Tend the crops");"FEED_COW"->words("牛を見に行く","Visit the cow")
         "FIBER"->words("結び材を探す","Gather fibers");"LEAF_SHELTER"->words("葉っぱの雨よけを作る","Build a leaf shelter")
@@ -514,6 +515,9 @@ class MainActivity : Activity() {
             words("  ·  火：","  ·  Fire: ")+(if(s.hearth)words("あり","Ready")else words("まだ","Not yet"))+
             words("  ·  刃物：","  ·  Blade: ")+(if(s.knife)words("あり","Ready")else words("まだ","Not yet")),13f,muted)
         label(section,words("洞窟 ","Cave ")+s.caveStage+"  ·  "+words("舟：","Boat: ")+(if(s.boat)words("あり","Ready")else words("まだ","Not yet")),13f,muted)
+        val discoveries=listOfNotNull(if(s.farBankVisited)words("花あかりの原","Far-bank meadow") else null,
+            if(s.hiddenGroveVisited)words("洞窟の先の森","Hidden grove") else null)
+        if(discoveries.isNotEmpty())label(section,words("見つけた場所：","Discovered: ")+discoveries.joinToString(" / "),13f,muted)
         if(s.axe||s.bridgeBuilt||s.houseStage>=3){
             val roof=100-s.wear.roof*100/IslandDurability.ROOF_WEAR_MAX
             val bridge=100-s.wear.bridge*100/IslandDurability.BRIDGE_WEAR_MAX

@@ -274,7 +274,7 @@ class GpuScene {
         }
         if(oldSurface==(surface!=null)&&habitatKey==key&&bareHabitat==bare&&bridgeVisible==bridgeBuilt&&blockTerrain==sandboxWorld&&shownCaveStage==cStage&&cabinCache==cabinKey)return
         initRoom()
-        val roomMesh=(if(surface!=null)BlockIslandMeshes.surface(bridgeBuilt,cabinZone,cabinX) else if(sandboxWorld&&zone==HouseZone.CAVE)IslandCave.expansion(cStage) else if(sandboxWorld)BlockIslandMeshes.mesh(zone,bridgeBuilt) else null)?:when(zone){
+        val roomMesh=(if(surface!=null)BlockIslandMeshes.surface(bridgeBuilt,cabinZone,cabinX) else if(sandboxWorld&&zone==HouseZone.HIDDEN_GROVE)IslandCave.hiddenGrove() else if(sandboxWorld&&zone==HouseZone.CAVE)IslandCave.expansion(cStage) else if(sandboxWorld)BlockIslandMeshes.mesh(zone,bridgeBuilt) else null)?:when(zone){
             HouseZone.CAVE->IslandCave.inside()
             HouseZone.MOUNTAIN->mergeField(RoomMeshes.outdoor(zone),IslandCave.mountainGate())
             HouseZone.LIVING->RoomMeshes.themed(style)
@@ -388,6 +388,7 @@ class GpuScene {
             HouseZone.RIVER->0xc9dcd1
             HouseZone.MOUNTAIN->0xcfdce9
             HouseZone.CAVE->0x292738
+            HouseZone.HIDDEN_GROVE->0xbad7bd
             HouseZone.FOREST->0xd7dfcf
             else->0xd1b3c4
         }
@@ -838,7 +839,9 @@ class GpuScene {
             prop("flower",.38f,8.63f,1.21f)
         }
         if(craftZone!=null && !lockScreen && skyFrame!=null && wetness<.55f) {
-            for (wild in FieldLife.at(craftZone,fieldTime,skyFrame.moon,!butterfly).filter{ sandbox==null||it.species in setOf(FieldLife.Species.BUTTERFLY,FieldLife.Species.FIREFLY) }) {
+            val farBankLife=if(sandbox!=null&&craftZone==HouseZone.RIVER)
+                IslandFarBank.wildlife(RoomPoint(room.actor.x-regionX,room.actor.d-regionD),fieldTime,skyFrame.moon) else emptyList()
+            for (wild in FieldLife.at(craftZone,fieldTime,skyFrame.moon,!butterfly).filter{ sandbox==null||it.species in setOf(FieldLife.Species.BUTTERFLY,FieldLife.Species.FIREFLY) }+farBankLife) {
                 val mesh=craftMeshes.getOrPut(wild.species.name) {
                     val id=IntArray(1);glGenBuffers(1,id,0)
                     val g=when(wild.species) {
@@ -850,7 +853,7 @@ class GpuScene {
                     id[0] to uploadMesh(g,id[0])
                 }
                 Matrix.setIdentityM(m,0)
-                Matrix.translateM(m,0,wild.x*xRange,floor+wild.y*yRange,-wild.d)
+                Matrix.translateM(m,0,(wild.x+regionX)*xRange,floor+wild.y*yRange,-wild.d-regionD)
                 Matrix.rotateM(m,0,wild.yaw,0f,1f,0f)
                 Matrix.rotateM(m,0,wild.roll,0f,0f,1f)
                 Matrix.scaleM(m,0,xRange*wild.scale*wild.flutter,yRange*wild.scale,wild.scale)
