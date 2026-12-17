@@ -148,3 +148,8 @@ Preview 13 のブロック造形は [無人島の造形規格](island-art-direct
 - 庭・畑：耕した土（収穫後も残る）、苗、熟した作物。描画は `GpuScene`、状態は `IslandCultivation`。
 - 森・山・水辺：地域の鳥・魚、森のウサギ・シカ・イノシシ、浜のカニ。出現は `IslandWildlife`、造形と動作は `FieldLife`。
 - 砂浜・泥道：左右の接地で短く足跡、雨で早く消える。 `IslandFootprints` と `GpuScene`。実機確認は継続。
+
+### Preview 19 の追加・変更
+- 山域の奥：歩行範囲外の雪山（`IslandTerrain`・`BlockIslandMeshes`）。
+- 屋外の夜：手持ち松明（`IslandLifeExtras`・`IslandTorch`）。日中・雨・就寝時は出さない。
+- 雨宿り：遊びの小石（`IslandLifeExtras`）、工事中に使える別位置の仮屋根（`IslandShelter`）。増築後は小屋本体が拡幅。

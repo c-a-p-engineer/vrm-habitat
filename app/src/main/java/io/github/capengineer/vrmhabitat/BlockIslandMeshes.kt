@@ -211,12 +211,16 @@ internal object BlockIslandMeshes {
         fun mountain(){
             land(0xadb6a0)
             hills(HouseZone.MOUNTAIN)
-            for(i in 0..6){
-                val x=-8.4f+i*2.76f;val d=19.0f+(i%2)*1.6f
-                for(j in 0..4){
-                    val w=3.8f-j*.64f;val h=.68f+(i%3)*.11f
-                    val col=if(j>=3)0xdfe7e6 else if(j%2==0)0x899d9c else 0x9baaa4
-                    solid(x+(j-2)*.16f,j*h,d+j*.24f,w,h,2.9f-j*.35f,col,.10f)
+            if(omitLand){
+                for(shelf in IslandTerrain.massif)block(shelf.x,shelf.floor,shelf.d,shelf.w,shelf.height,shelf.depth,shelf.color,.36f)
+            }else{
+                for(i in 0..6){
+                    val x=-8.4f+i*2.76f;val d=19.0f+(i%2)*1.6f
+                    for(j in 0..4){
+                        val w=3.8f-j*.64f;val h=.68f+(i%3)*.11f
+                        val col=if(j>=3)0xdfe7e6 else if(j%2==0)0x899d9c else 0x9baaa4
+                        solid(x+(j-2)*.16f,j*h,d+j*.24f,w,h,2.9f-j*.35f,col,.10f)
+                    }
                 }
             }
             for(s in listOf(-1f,1f))for(i in 0..5){

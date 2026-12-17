@@ -7,7 +7,7 @@ class IslandShelterTest {
     @Test fun forestCanopyOnlyInOrdinaryRain(){
         assertNull(IslandShelter.choose(IslandWeather.Kind.CLEAR,HouseZone.FOREST,start))
         assertEquals(IslandShelter.Cover.CANOPY,IslandShelter.choose(IslandWeather.Kind.RAIN,HouseZone.FOREST,start)?.cover)
-        assertNull(IslandShelter.choose(IslandWeather.Kind.RAIN,HouseZone.SEA,start))
+        assertEquals(IslandShelter.Cover.ROCK,IslandShelter.choose(IslandWeather.Kind.RAIN,HouseZone.SEA,start)?.cover)
         assertEquals(IslandShelter.Cover.ROCK,IslandShelter.choose(IslandWeather.Kind.STORM,HouseZone.FOREST,start)?.cover)
     }
     @Test fun properRoofIsSafeInStormButAnUnfinishedCabinIsNot(){

@@ -4,7 +4,7 @@
 
 ## 仕様変更時の決まり
 - **仕様を変更するたびに、実装前に一度、関連資料の変更・追加が必要か確認する。** 画面、動作、保存、モデル、検証条件などの影響を確認し、必要な資料は実装と同じ変更に含める。不要なら作業報告に「資料更新不要」と理由を記す。
-- [機能と前提](docs/PRODUCT.md)、[構成と依存](docs/TECH.md)、[島の仕様](docs/preview13-island.md)、[Preview 14の変更](docs/preview14-offline.md)、[Preview 15の仕様](docs/preview15-island.md)、[Preview 16の仕様](docs/preview16-island.md)、[Preview 17の仕様](docs/preview17-island.md)、[Preview 18の仕様](docs/preview18-island.md)、[造形ルール](docs/island-art-direction.md)、[制作記録](docs/preview13-worklog.md)、[場所別オブジェクト台帳](docs/island-object-index.md)、[編集用CSV](docs/island-object-index.csv)から、変更が当たる資料だけを更新する。
+- [機能と前提](docs/PRODUCT.md)、[構成と依存](docs/TECH.md)、[島の仕様](docs/preview13-island.md)、[Preview 14の変更](docs/preview14-offline.md)、[Preview 15の仕様](docs/preview15-island.md)、[Preview 16の仕様](docs/preview16-island.md)、[Preview 17の仕様](docs/preview17-island.md)、[Preview 18の仕様](docs/preview18-island.md)、[Preview 19の仕様](docs/preview19-island.md)、[造形ルール](docs/island-art-direction.md)、[制作記録](docs/preview13-worklog.md)、[場所別オブジェクト台帳](docs/island-object-index.md)、[編集用CSV](docs/island-object-index.csv)から、変更が当たる資料だけを更新する。
 - 新規・修正・廃止した小物は、場所・名前・用途・出現条件・生成元・検証状態を台帳へ。造形見本とAPK/実機で確認した表示は別に記録する。アプリ側に管理台帳を露出しない。
 
 ## アイデア・実装予定・正式資料の流れ

@@ -29,33 +29,39 @@ internal class WallpaperBubble {
         glGenTextures(1,ok,0);tex=ok[0]
     }
     private fun upload(text:String){
-        val paint=Paint(Paint.ANTI_ALIAS_FLAG).apply{textSize=34f;typeface=Typeface.create("sans-serif",Typeface.BOLD)}
-        val s=text.replace(Regex("[\\r\\n\\t]+")," ").trim().take(120)
-        val first=paint.breakText(s,true,490f,null).coerceAtLeast(1).coerceAtMost(s.length)
-        val lines=mutableListOf(s.take(first));val tail=s.drop(first).trimStart()
-        if(tail.isNotEmpty()){
-            val len=paint.breakText(tail,true,456f,null)
-            lines+=if(len<tail.length)tail.take(len)+"…" else tail
+        val count=IslandActionEmoji.glyphCount(text)
+        val paint=Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            textSize=48f
+            typeface=Typeface.create("sans-serif",Typeface.NORMAL)
+            textAlign=Paint.Align.CENTER
         }
-        pixelWidth=(lines.maxOf{paint.measureText(it)}+56).toInt().coerceIn(120,560)
-        pixelHeight=if(lines.size==1)82 else 126
+        val bounds=Rect()
+        paint.getTextBounds(text,0,text.length,bounds)
+        val fm=paint.fontMetrics
+        pixelWidth=maxOf(kotlin.math.ceil(paint.measureText(text)).toInt(),bounds.width())+24
+        pixelWidth=pixelWidth.coerceAtLeast(if(count==1)74 else 108)
+        pixelHeight=maxOf(74,bounds.height()+16)
         val bmp=Bitmap.createBitmap(pixelWidth,pixelHeight,Bitmap.Config.ARGB_8888)
         val c=Canvas(bmp);val w=pixelWidth.toFloat();val h=pixelHeight.toFloat()
-        paint.color=0xffb593c5.toInt();c.drawRoundRect(2f,4f,w-2f,h-3f,25f,25f,paint)
-        paint.color=0xfffffaf1.toInt();c.drawRoundRect(5f,7f,w-5f,h-7f,22f,22f,paint)
-        paint.color=0xff392641.toInt();lines.forEachIndexed{i,line->c.drawText(line,28f,49f+43f*i,paint)}
+        val radius=if(count==1)h*.46f else 24f
+        paint.color=0xffb593c5.toInt();c.drawRoundRect(2f,3f,w-2f,h-3f,radius,radius,paint)
+        paint.color=0xfffffaf1.toInt();c.drawRoundRect(5f,6f,w-5f,h-6f,radius-3f,radius-3f,paint)
+        paint.color=0xff392641.toInt()
+        val centerY=if(bounds.height()>0)(bounds.top+bounds.bottom)*.5f else (fm.ascent+fm.descent)*.5f
+        c.drawText(text,w*.5f,h*.5f-centerY,paint)
         glBindTexture(GL_TEXTURE_2D,tex);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR)
         glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE)
         GLUtils.texImage2D(GL_TEXTURE_2D,0,bmp,0);bmp.recycle();cached=text
     }
     fun draw(text:String,alpha:Float,headX:Float,headY:Float,aspect:Float){
-        if(alpha<=0f||text.isBlank()||aspect<=0f||headX !in -1f..1f||headY !in -.67f.. .79f)return
+        if(alpha<=0f||IslandActionEmoji.glyphCount(text)==0||aspect<=0f||headX !in -1f..1f||headY !in -.67f.. .79f)return
         if(program==0)init()
         glActiveTexture(GL_TEXTURE0);if(text!=cached)upload(text)
-        val width=(.27f*pixelWidth/pixelHeight/aspect).coerceIn(.38f,1.64f);val height=width*aspect*pixelHeight/pixelWidth
+        val naturalHeight=.20f
+        val width=(naturalHeight*pixelWidth/pixelHeight/aspect).coerceAtMost(.84f)
+        val height=width*aspect*pixelHeight/pixelWidth
         val left=(headX-width*.5f).coerceIn(-.94f,.94f-width)
-        val bottom=(headY+.15f).coerceAtLeast(-.44f)
-        if(bottom+height>.88f)return
+        val bottom=(headY+.12f).coerceIn(-.44f,.88f-height)
         quad.clear();quad.put(left).put(bottom).put(0f).put(1f)
             .put(left+width).put(bottom).put(1f).put(1f)
             .put(left).put(bottom+height).put(0f).put(0f)

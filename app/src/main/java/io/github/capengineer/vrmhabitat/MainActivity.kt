@@ -162,7 +162,7 @@ class MainActivity : Activity() {
         val tabRow=column()
         val names=listOf(words("◉ 行動・睡眠","◉ Activity & sleep"),words("◈ カメラ","◈ Camera"),
             words("▣ 見た目","▣ Appearance"),words("✦ 描画","✦ Rendering"),
-            words("⌂ 島の記録","⌂ Island journal"),words("▤ 会話","▤ Conversation"))
+            words("⌂ 島の記録","⌂ Island journal"))
         val buttons=mutableListOf<Button>()
         val tabColumns=if(resources.configuration.fontScale>1.18f || resources.configuration.screenWidthDp<350)2 else 3
         for(startIndex in names.indices step tabColumns){
@@ -268,12 +268,6 @@ class MainActivity : Activity() {
                 addButton(section,words("標準サイズ・位置に戻す","Reset size and position")){update(scene.copy(modelScale=1f,modelX=0f,modelY=0f));switchTab(2)}
             }
             4->worldPanel()
-            5->{
-                label(section,words("住人のひとこと","Resident speech"),19f,ink,true)
-                label(section,words("ホーム壁紙の吹き出し。ロック画面とプレビューには出ません。","Speech bubbles appear on the home wallpaper only."),13f,muted);gap(section,8)
-                option(section,words("住人のひとことを表示","Show resident speech bubbles"),scene.homeSpeech){v->update(scene.copy(homeSpeech=v))}
-                label(section,words("浜辺の漂流瓶には、島の暮らしにまつわる便りが入っています。","Beach bottles contain notes about island life."),12f,muted)
-            }
             else->{
                 label(section,words("世界の画風","World style"),17f,ink,true);gap(section,10)
                 chips(section,if(jp())listOf("標準","フィギュア","粘土","切り絵","セルアニメ")else listOf("Original","Figure","Clay","Paper","Cel"),scene.worldLook.ordinal,2){i->

@@ -13,10 +13,18 @@ internal object IslandCabin {
     const val FRONT_D=9.05f
     const val DOOR_HALF=.58f
 
-    private val kinds=setOf("cabin_leaf","cabin_awning","cabin_leaf_bed","cabin_deck","cabin_walls","cabin_walls_cut","cabin_roof","cabin_roof_worn","cabin_roof_leak","cabin_mat","cabin_bed")
-    fun mesh(kind:String):Geometry? {
-        if(kind !in kinds)return null
-        val b=Builder()
+    const val UPGRADED_WIDTH=1.32f
+    fun wallX(upgraded:Boolean)=WALL_X*(if(upgraded)UPGRADED_WIDTH else 1f)
+    fun doorHalf(upgraded:Boolean)=DOOR_HALF*(if(upgraded)UPGRADED_WIDTH else 1f)
+    fun kind(base:String,upgraded:Boolean)=if(upgraded&&base in scalable)"wide_"+base else base
+
+    private val scalable=setOf("cabin_deck","cabin_walls","cabin_walls_cut","cabin_roof","cabin_roof_worn","cabin_roof_leak","cabin_roof_cut","cabin_bed","cabin_mat")
+    private val kinds=setOf("cabin_leaf","cabin_awning","cabin_leaf_bed","cabin_deck","cabin_walls","cabin_walls_cut","cabin_roof","cabin_roof_worn","cabin_roof_leak","cabin_roof_cut","cabin_mat","cabin_bed")
+    fun mesh(requested:String):Geometry? {
+        val kind=requested.removePrefix("wide_")
+        val wide=kind!=requested
+        if(kind !in kinds||(wide&&kind !in scalable))return null
+        val b=Builder(if(wide)UPGRADED_WIDTH else 1f)
         with(b){
             fun corner(x:Float,z:Float,h:Float=1.48f)=box(x,FLOOR_TOP,z,.10f,h,.105f,0x6a4c3d)
             when(kind){
@@ -72,12 +80,12 @@ internal object IslandCabin {
                     // Upper lintel belongs to the full view only.
                     if(!cut)box(0f,1.45f,1.17f,2.52f,.09f,.13f,0x725244)
                 }
-                "cabin_roof","cabin_roof_worn","cabin_roof_leak"->{
+                "cabin_roof","cabin_roof_worn","cabin_roof_leak","cabin_roof_cut"->{
                     for(i in 0..8){
                         val z=1.39f-i*.335f
                         val c=if(kind!="cabin_roof"&&i in 2..4)0x594c43 else if(i%2==0)0x775747 else 0x89634d
                         for(side in listOf(-1f,1f)){
-                            if(kind=="cabin_roof_leak"&&side>0f&&i==3)continue
+                            if((kind=="cabin_roof_leak"&&side>0f&&i==3)||(kind=="cabin_roof_cut"&&side>0f))continue
                             val a=floatArrayOf(0f,2.00f,z)
                             val d=floatArrayOf(0f,2.00f,z-.35f)
                             val e=floatArrayOf(1.44f*side,1.54f,z-.35f)
@@ -104,11 +112,11 @@ internal object IslandCabin {
     }
 
     private fun wood(i:Int)=when(Math.floorMod(i,4)){0->0xa77c56;1->0xb88d65;2->0xad8055;else->0xba996f}
-    private class Builder {
+    private class Builder(private val widthScale:Float) {
         private val pos=ArrayList<Float>()
         private val col=ArrayList<Int>()
         private fun tri(a:FloatArray,b:FloatArray,c:FloatArray,k:Int){
-            a.forEach(pos::add);b.forEach(pos::add);c.forEach(pos::add)
+            for(v in arrayOf(a,b,c)){pos.add(v[0]*widthScale);pos.add(v[1]);pos.add(v[2])}
             col.add(k or 0xff000000.toInt())
         }
         fun quad(a:FloatArray,b:FloatArray,c:FloatArray,d:FloatArray,k:Int){

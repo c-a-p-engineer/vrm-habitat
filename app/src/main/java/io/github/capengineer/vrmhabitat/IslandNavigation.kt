@@ -48,17 +48,25 @@ internal object IslandNavigation {
                 if(state.houseStage>=2){
                     val front=IslandCabin.FRONT_D
                     val back=IslandCabin.BACK_D
-                    val wall=IslandCabin.WALL_X
+                    val wall=IslandCabin.wallX(state.upgraded)
                     val mid=(front+back)*.5f
-                    val opening=IslandCabin.DOOR_HALF
+                    val opening=IslandCabin.doorHalf(state.upgraded)
                     for(k in listOf(-1f,1f)){
                         add(zone,sx+k*wall,mid,.14f,back-front)
                         add(zone,sx+k*(wall+opening)*.5f,front,wall-opening,.14f)
                     }
                     add(zone,sx,back,wall*2f,.14f)
-                    if(state.houseStage>=3)add(zone,sx,IslandCabin.CENTER_D+.50f,1.22f,.56f)
-                }else{
+                    if(state.houseStage>=3)add(zone,sx,IslandCabin.CENTER_D+.50f,1.22f*(if(state.upgraded)IslandCabin.UPGRADED_WIDTH else 1f),.56f)
+                }else if(state.framed){
                     for(k in listOf(-1f,1f))for(z in listOf(9.28f,11.31f))add(zone,sx+k*1.10f,z,.15f,.15f)
+                }
+                if(IslandShelter.temporary(state)!=null){
+                    val temp=IslandShelter.temporaryCenter(state)
+                    val scale=IslandShelter.TEMP_SCALE
+                    val offsets=if(state.leanTo)listOf(-1.00f,.95f)else listOf(-1.07f,.98f)
+                    for(k in listOf(-1f,1f))for(z in offsets)
+                        add(zone,temp.x+k*1.10f*scale,temp.d+z*scale,.13f,.13f)
+                    if(state.leanTo)add(zone,temp.x,temp.d+.97f*scale,2.14f*scale,.10f)
                 }
             }
             if(state.forestStock>0){
@@ -182,7 +190,7 @@ internal object IslandNavigation {
     /** Render-thread cache: discard a route only when its target or block layout changes. */
     class Walker {
         private data class Key(val site:IslandSandbox.Site?,val x:Float,val shelter:Boolean,val leanTo:Boolean,
-            val frame:Boolean,val hut:Int,val forest:Int,val bridge:Boolean,val fence:IslandCow.Fence?)
+            val frame:Boolean,val hut:Int,val upgraded:Boolean,val forest:Int,val bridge:Boolean,val fence:IslandCow.Fence?)
         private var key:Key?=null
         private var field:Terrain?=null
         private var requested:RoomPoint?=null
@@ -190,7 +198,7 @@ internal object IslandNavigation {
         private var route=emptyList<RoomPoint>()
         private var index=0
         fun terrain(state:IslandSandbox.State,fence:IslandCow.Fence?):Terrain {
-            val next=Key(state.site,IslandSandbox.siteX(state),state.shelter,state.leanTo,state.framed,state.houseStage,
+            val next=Key(state.site,IslandSandbox.siteX(state),state.shelter,state.leanTo,state.framed,state.houseStage,state.upgraded,
                 state.forestStock,state.bridgeReady,fence)
             if(key!=next){key=next;field=Terrain(state,fence);requested=null}
             return requireNotNull(field)

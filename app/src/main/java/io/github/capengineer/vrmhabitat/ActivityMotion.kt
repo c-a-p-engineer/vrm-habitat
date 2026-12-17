@@ -17,6 +17,7 @@ internal data class ActivityPose(
     val handless: Boolean,
     val reaction: ReactionIcon? = null,
     val chop: IslandChopMotion.Frame? = null,
+    val carryLogs:Boolean=false,
 )
 
 /** The resident plays an inexpensive local best-of-seven simulation. Its

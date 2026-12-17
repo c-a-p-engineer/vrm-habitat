@@ -31,6 +31,17 @@ internal object IslandLifeExtras {
                         if((i+j)%3==0)0x8aae74 else if((i+j)%2==0)0x638d68 else 0x73996a)
                 if(key=="wing_canopy")for(i in -2..2)box(i*.18f,.02f,0f,.165f,.048f,.72f,pale)
             }
+            "rain_pebble" -> {
+                box(0f,0f,0f,.16f,.052f,.124f,0xa99b8b,0x6e6862,tilt=-5f)
+                box(.01f,.046f,0f,.114f,.027f,.091f,0xc2b5a6)
+            }
+            "hand_torch" -> {
+                box(0f,0f,0f,.075f,.45f,.071f,old)
+                box(0f,.37f,0f,.115f,.104f,.111f,0x84624b)
+                box(.005f,.46f,0f,.119f,.15f,.115f,0xe4843c,0x841e04,tilt=-8f)
+                box(.015f,.49f,.012f,.076f,.17f,.072f,0xffc66d,0x995c16,tilt=12f)
+                box(-.018f,.47f,.025f,.040f,.086f,.037f,0xffe7a8,0xb6945a)
+            }
             "firewood","island_hearth" ->{
                 for(i in 0..6){val a=i*.9f; box(kotlin.math.cos(a)*.18f,0f,kotlin.math.sin(a)*.16f,.073f,.065f,.08f,0x74666a)}
                 box(0f,.02f,0f,.10f,.062f,.27f,old,tilt=-9f)

@@ -1,6 +1,6 @@
 package io.github.capengineer.vrmhabitat
 
-/** Wall-only, short action cues. Journal text and spoken monologues use separate paths. */
+/** Wall-only, short action cues. Human-readable detail belongs in settings and the journal. */
 internal class IslandActionEmoji {
     enum class Mode { OFF, SLEEP, DETOUR, SHELTER, SUCCESS, RETURN, WORK, TRAVEL }
     private var lastTask: IslandSandbox.Task? = null
@@ -22,6 +22,26 @@ internal class IslandActionEmoji {
 
     companion object {
         const val SHOW_MS = 1650L
+        private val approvedGlyphs = "💤🌉👣☔✨🚣🌳🪓🪵🎣🍽🔥🐄🌿🌱🏠🔨⛏🐦🎈🛠🧭🐗💨🐝💢♥❤❗💡🫧🌧🏃🐟🌊🦀⚡🪨".codePoints().toArray().toSet()
+
+        /** Return 0 unless the entire world bubble consists of 1–3 known emoji. */
+        fun glyphCount(text: String): Int {
+            var offset = 0
+            var count = 0
+            var canUseSelector = false
+            while (offset < text.length) {
+                val cp = text.codePointAt(offset)
+                offset += Character.charCount(cp)
+                if (cp == 0xFE0F) {
+                    if (!canUseSelector) return 0
+                    canUseSelector = false
+                } else {
+                    if (cp !in approvedGlyphs || ++count > 3) return 0
+                    canUseSelector = true
+                }
+            }
+            return count
+        }
 
         fun icon(mode: Mode, task: IslandSandbox.Task?): String? = when(mode) {
             Mode.OFF -> null

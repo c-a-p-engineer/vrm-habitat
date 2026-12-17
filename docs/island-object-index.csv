@@ -77,3 +77,6 @@
 庭・畑,耕した土,収穫後に再播種,区画を耕した後,IslandCultivation / GpuScene,P18実機未確認
 森・水辺・浜,地域の野生動物,観察と短い遭遇,地域・時刻・天気,IslandWildlife / FieldLife,P18実機未確認
 砂浜・泥道,足跡,住民が歩いた跡,左右の接地,IslandFootprints / GpuScene,P18実機未確認
+山の奥,雪山,遠景の目印,屋外,IslandTerrain / BlockIslandMeshes,P19実機未確認
+屋外,手持ち松明,足元を照らす,晴れた夜に火が使える住民が徒歩移動,IslandLifeExtras / IslandTorch,P19実機未確認
+雨宿り,小石,遊び,雨宿りの余暇,IslandLifeExtras / IslandLeisure,P19実機未確認

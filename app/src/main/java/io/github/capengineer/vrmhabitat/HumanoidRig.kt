@@ -62,7 +62,7 @@ class HumanoidRig(private val pivots:FloatArray,private val parents:IntArray){
                 "leftUpperLeg","rightUpperLeg"->r[0]-=16f*reach
                 "leftLowerLeg","rightLowerLeg"->r[0]+=32f*reach
             }
-            if(activity!=null && activity.strength>.001f && !gait){
+            if(activity!=null && activity.strength>.001f && !gait && !activity.carryLogs){
                 val amount=activity.strength
                 val bone=NAMES[i]
                 val right=bone.startsWith("right")
@@ -88,6 +88,11 @@ class HumanoidRig(private val pivots:FloatArray,private val parents:IntArray){
                     if(bone.endsWith("UpperArm")){r[0]-=46f*amount;r[2]+=46f*amount}
                     if(bone.endsWith("LowerArm")){r[0]-=65f*amount;r[1]+=activity.handWave*22f}
                 }
+            }
+            if(activity?.carryLogs==true&&hasHands())when(NAMES[i]){
+                "rightUpperArm","leftUpperArm"->{r[0]=-31f;r[1]=0f;r[2]=if(NAMES[i].startsWith("right"))13f else -13f}
+                "rightLowerArm","leftLowerArm"->{r[0]=-56f;r[1]=0f;r[2]=0f}
+                "chest"->r[0]=5f
             }
             if(seated&&hasFeet())when(NAMES[i]){
                 "leftUpperLeg","rightUpperLeg"->r[0]-=82f
