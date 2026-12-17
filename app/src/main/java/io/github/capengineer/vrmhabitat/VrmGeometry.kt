@@ -12,11 +12,13 @@ import kotlin.math.*
 data class Geometry(val xyz: FloatArray, val colors: IntArray,
     val normals: FloatArray? = null, val joints: ByteArray? = null,
     val weights: FloatArray? = null, val rig: HumanoidRig? = null,
-    val emissive: IntArray? = null) {
+    val emissive: IntArray? = null,
+    val blinkDelta: FloatArray? = null, val blinkNormal: FloatArray? = null,
+    val blinkBinary: Boolean = false) {
     val triangleCount get() = colors.size
 }
 
-/** Bounded static glTF geometry subset. Not a full VRM validator or skeletal renderer. */
+/** Bounded glTF geometry, humanoid weights and authored VRM blink morphs. Not a full validator. */
 object VrmGeometry {
     const val MAX_TRIANGLES = 250000
     const val MAX_VERTICES = 250000
@@ -77,6 +79,11 @@ object VrmGeometry {
         require(nodes.length() in 1..MAX_NODES)
         val meshes = root.getJSONArray("meshes")
         val materials = root.optJSONArray("materials") ?: JSONArray()
+        val blink = if(requireVrm) VrmBlinkBindings.read(ext,v0,if(v0)meshes.length() else nodes.length()) else null
+        data class BlinkSlice(val start: Int, val position:FloatArray?, val normal:FloatArray?)
+        val blinkSlices=ArrayList<BlinkSlice>()
+        val blinkCovered=mutableSetOf<Pair<Int,Int>>()
+        var badBlink=false
         val positions = FloatArray(maxTriangles * 9)
         val colors = IntArray(maxTriangles)
         val emissive=IntArray(maxTriangles)
@@ -142,6 +149,56 @@ object VrmGeometry {
             require(ao.toLong() + (count-1L)*stride + element <= vl)
             return Span(binStart+vo+ao,stride,count,component)
         }
+        // The regular mesh parser keeps its deliberately narrow dense layout. Optional
+        // morph accessors support glTF sparse stores without changing base import behavior.
+        fun morph(index:Int,expectedCount:Int):FloatArray {
+            val a=access.getJSONObject(index)
+            require(a.getString("type")=="VEC3" && a.getInt("componentType")==5126 &&
+                a.getInt("count")==expectedCount)
+            val dst=FloatArray(expectedCount*3)
+            if(a.has("bufferView")){
+                val v=views.getJSONObject(a.getInt("bufferView"))
+                val offset=v.optInt("byteOffset",0)
+                val length=v.getInt("byteLength")
+                val ao=a.optInt("byteOffset",0)
+                val stride=v.optInt("byteStride",12)
+                require(v.getInt("buffer")==0 && offset>=0 && length>=0 && offset.toLong()+length<=declared &&
+                    ao>=0 && stride in 12..252 && ao.toLong()+(expectedCount-1L)*stride+12<=length)
+                val base=binStart+offset+ao
+                for(i in 0 until expectedCount) for(k in 0..2) dst[i*3+k]=b.getFloat(base+i*stride+k*4)
+            } else require(a.optInt("byteOffset",0)==0)
+            val sparse=a.optJSONObject("sparse")
+            if(sparse!=null){
+                val n=sparse.getInt("count")
+                require(n in 1..expectedCount)
+                val indices=sparse.getJSONObject("indices")
+                val values=sparse.getJSONObject("values")
+                val it=indices.getInt("componentType")
+                val step=when(it){5121->1;5123->2;5125->4;else->error("Invalid sparse indices")}
+                fun start(j:JSONObject,bytes:Int):Int{
+                    val v=views.getJSONObject(j.getInt("bufferView"))
+                    val offset=v.optInt("byteOffset",0)
+                    val length=v.getInt("byteLength")
+                    val joff=j.optInt("byteOffset",0)
+                    require(v.getInt("buffer")==0 && !v.has("byteStride") && offset>=0 &&
+                        length>=0 && offset.toLong()+length<=declared &&
+                        joff>=0 && joff.toLong()+bytes<=length)
+                    return binStart+offset+joff
+                }
+                val ids=start(indices,n*step)
+                val vals=start(values,n*12)
+                var prev=-1
+                for(i in 0 until n){
+                    val at=ids+i*step
+                    val vi=when(it){5121->b.get(at).toInt() and 255;5123->b.getShort(at).toInt() and 65535;else->b.getInt(at)}
+                    require(vi>prev&&vi in 0 until expectedCount)
+                    prev=vi
+                    for(k in 0..2)dst[vi*3+k]=b.getFloat(vals+i*12+k*4)
+                }
+            } else require(a.has("bufferView"))
+            require(dst.all { it.isFinite() && abs(it)<1e6f })
+            return dst
+        }
         fun color(index: Int): Int {
             val a = materials.optJSONObject(index)?.optJSONObject("pbrMetallicRoughness")?.optJSONArray("baseColorFactor")
             fun channel(i: Int) = ((a?.optDouble(i,1.0) ?: 1.0).coerceIn(0.0,1.0).pow(1.0/2.2)*255).toInt()
@@ -187,7 +244,9 @@ object VrmGeometry {
                 pivots[boneId*3+2]=world[14]*(if(v0)-1 else 1)
             }
             if(node.has("mesh")) {
-                val ps=meshes.getJSONObject(node.getInt("mesh")).getJSONArray("primitives")
+                val meshIndex=node.getInt("mesh")
+                val ps=meshes.getJSONObject(meshIndex).getJSONArray("primitives")
+                val blinkBinds=blink?.groups?.get(if(v0)meshIndex else index)
                 for(p in 0 until ps.length()){
                     val prim=ps.getJSONObject(p)
                     require(prim.optInt("mode",4)==4) { "Only triangle primitives supported" }
@@ -226,6 +285,40 @@ object VrmGeometry {
                     require(count%3==0) { "Invalid triangle index count" }
                     require(tris+count/3<=maxTriangles) { "Triangle limit exceeded: ${tris+count/3} / $maxTriangles" }
                     val material=prim.optInt("material",-1)
+                    var blinkPos:FloatArray?=null
+                    var blinkNorm:FloatArray?=null
+                    val start=tris*9
+                    if(!badBlink && blinkBinds!=null) {
+                        // Prepare local indexed deltas then expand them in the very same order
+                        // as the base renderer, before applying the normal/pivot normalization.
+                        val targetArray=prim.optJSONArray("targets")
+                        val flip=if(v0)-1f else 1f
+                        fun accumulate(raw:FloatArray, accum:FloatArray?, transform:FloatArray, gain:Float):FloatArray {
+                            val dest=accum?:FloatArray(raw.size)
+                            for(v in raw.indices step 3){
+                                val x=raw[v];val y=raw[v+1];val z=raw[v+2]
+                                dest[v]+=(transform[0]*x+transform[4]*y+transform[8]*z)*gain*flip
+                                dest[v+1]+=(transform[1]*x+transform[5]*y+transform[9]*z)*gain
+                                dest[v+2]+=(transform[2]*x+transform[6]*y+transform[10]*z)*gain*flip
+                            }
+                            require(dest.all { it.isFinite() && abs(it)<1e6f })
+                            return dest
+                        }
+                        try {
+                            for(bind in blinkBinds) {
+                                val target=targetArray?.getJSONObject(bind.target)?:error("Missing blink target")
+                                if(target.has("POSITION"))
+                                    blinkPos=accumulate(morph(target.getInt("POSITION"),pos.count),blinkPos,world,bind.weight)
+                                if(target.has("NORMAL")&&ns!=null&&canNormal)
+                                    blinkNorm=accumulate(morph(target.getInt("NORMAL"),pos.count),blinkNorm,normalMatrix,bind.weight)
+                                blinkCovered+=bind.subject to bind.target
+                            }
+                        } catch(_:Exception) {
+                            badBlink=true;blinkSlices.clear();blinkPos=null;blinkNorm=null
+                        }
+                    }
+                    val expandedPos=blinkPos?.let{FloatArray(count*3)}
+                    val expandedNorm=blinkNorm?.let{FloatArray(count*3)}
                     val col=color(material)
                     val glow=emission(material)
                     for(i in 0 until count){
@@ -236,6 +329,8 @@ object VrmGeometry {
                         require(vi in 0 until pos.count)
                         val out=tris*9+(i%3)*3
                         verts.copyInto(positions,out,vi*3,vi*3+3)
+                        if(expandedPos!=null) blinkPos!!.copyInto(expandedPos,i*3,vi*3,vi*3+3)
+                        if(expandedNorm!=null) blinkNorm!!.copyInto(expandedNorm,i*3,vi*3,vi*3+3)
                         if(ns!=null&&canNormal){
                             val no=ns.start+vi*ns.stride
                             val x=b.getFloat(no);val y=b.getFloat(no+4);val z=b.getFloat(no+8)
@@ -261,6 +356,7 @@ object VrmGeometry {
                         }else weights[wout]=1f
                         if(i%3==2){colors[tris]=col;emissive[tris]=glow;tris++}
                     }
+                    if(expandedPos!=null||expandedNorm!=null) blinkSlices+=BlinkSlice(start,expandedPos,expandedNorm)
                 }
             }
             val children=node.optJSONArray("children")?:JSONArray()
@@ -291,6 +387,17 @@ object VrmGeometry {
             pivots[i*3+2]=(pivots[i*3+2]-(minZ+maxZ)*.5f)*scale
         }
         val rig=if(requireVrm&&boneNodes[1]>=0)HumanoidRig(pivots,boneParents) else null
-        return Geometry(positions.copyOf(tris*9),colors.copyOf(tris),normals.copyOf(tris*9),joints.copyOf(tris*12),weights.copyOf(tris*12),rig,emissive.copyOf(tris))
+        val completeBlink=blink!=null && !badBlink &&
+            blink.groups.values.flatten().all { it.subject to it.target in blinkCovered } &&
+            blinkSlices.any { slice -> slice.position?.any { abs(it*scale)>1e-6f }==true }
+        val blinkDelta=if(completeBlink)FloatArray(tris*9)else null
+        val blinkNormal=if(completeBlink&&blinkSlices.any{it.normal!=null})FloatArray(tris*9)else null
+        if(blinkDelta!=null)for(slice in blinkSlices){
+            slice.position?.let { a -> for(i in a.indices)blinkDelta[slice.start+i]=a[i]*scale }
+            if(blinkNormal!=null) slice.normal?.copyInto(blinkNormal,slice.start)
+        }
+        return Geometry(positions.copyOf(tris*9),colors.copyOf(tris),normals.copyOf(tris*9),
+            joints.copyOf(tris*12),weights.copyOf(tris*12),rig,emissive.copyOf(tris),
+            blinkDelta,blinkNormal,completeBlink&&blink?.binary==true)
     }
 }

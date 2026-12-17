@@ -10,11 +10,26 @@ import kotlin.math.*
 /** GLES2 flat geometry renderer. Mesh buffers are uploaded only on model changes. */
 class GpuScene {
     private var modelProgram=0
+    private var blinkVbo=0
+    private var blinkNormAvailable=false
+    private var blinkBinary=false
+    private var blinkPosAttr=-1
+    private var blinkNormAttr=-1
+    private var blinkUniform=-1
     private var contactProgram=0
+    private var footprintProgram=0
+    private var footprintLocations=IntArray(6)
+    private var skyProgram=0
+    private var rainProgram=0
+    private val skyLocations=IntArray(9)
+    private var worldLookUniform=-1
     private var vbo=0
     private var roomVbo=0
     private var roomVertices=0
     private var selectedRoomTheme=RoomTheme.ROSE
+    private val activityVbos=IntArray(3)
+    private val activityVertices=IntArray(3)
+    private val leftHandWorld=FloatArray(4)
     private val toyVbos=IntArray(ToyKind.entries.size)
     private val toyVertices=IntArray(ToyKind.entries.size)
     private val actorMatrix=FloatArray(16)
@@ -65,12 +80,15 @@ class GpuScene {
         modelProgram=program(
             """attribute vec3 aPos; attribute vec3 aNorm; attribute vec3 aColor;
             attribute vec4 aJoint; attribute vec4 aWeight; attribute vec3 aEmission;
-            uniform mat4 uMvp; uniform mat4 uModel; uniform mat4 uBones[22];
-            varying vec3 vNorm; varying vec3 vColor; varying vec3 vEmission;
+            attribute vec3 aBlink; attribute vec3 aBlinkNormal;
+            uniform mat4 uMvp; uniform mat4 uModel; uniform mat4 uBones[22]; uniform float uBlink;
+            varying vec3 vNorm; varying vec3 vColor; varying vec3 vEmission; varying vec3 vHabitatPos;
             void main(){mat4 skin=uBones[int(aJoint.x)]*aWeight.x+uBones[int(aJoint.y)]*aWeight.y+uBones[int(aJoint.z)]*aWeight.z+uBones[int(aJoint.w)]*aWeight.w;
-            gl_Position=uMvp*skin*vec4(aPos,1.0);vNorm=(uModel*skin*vec4(aNorm,0.0)).xyz;vColor=aColor;vEmission=aEmission;}""",
+            gl_Position=uMvp*skin*vec4(aPos+aBlink*uBlink,1.0);vNorm=(uModel*skin*vec4(aNorm+aBlinkNormal*uBlink,0.0)).xyz;vColor=aColor;vEmission=aEmission;vHabitatPos=aPos;}""",
             """precision mediump float; varying vec3 vNorm; varying vec3 vColor; varying vec3 vEmission;
+            varying vec3 vHabitatPos;
             uniform int uStyle; uniform float uLight;
+            ${WorldLookShader.surface}
             void main(){vec3 n=normalize(vNorm);if(!gl_FrontFacing)n=-n;
               vec3 c=clamp(vColor,0.0,1.0);
               vec3 base=pow(c,vec3(2.2));
@@ -101,7 +119,16 @@ class GpuScene {
               // Flat is genuinely unlit: original material color, no directional shading.
               float exposure=uStyle==3?1.0:(0.84+0.16*uLight);
               vec3 linear=shaded*exposure+pow(clamp(vEmission,0.0,1.0),vec3(2.2));
+              if (uWorldLook > 0.5) {
+                vec3 neutral = c * (0.62 + 0.38 * ndl);
+                vec3 themed = habitatLook(c,neutral,n,vec3(0.0,0.0,1.0),vHabitatPos,ndl);
+                linear = pow(themed,vec3(2.2))*(0.39+0.61*uLight)+pow(clamp(vEmission,0.0,1.0),vec3(2.2));
+              }
               gl_FragColor=vec4(pow(clamp(linear,0.0,1.0),vec3(1.0/2.2)),1.0);}""")
+        blinkPosAttr=glGetAttribLocation(modelProgram,"aBlink")
+        blinkNormAttr=glGetAttribLocation(modelProgram,"aBlinkNormal")
+        blinkUniform=glGetUniformLocation(modelProgram,"uBlink")
+        worldLookUniform=glGetUniformLocation(modelProgram,"uWorldLook")
         contactProgram=program(
             """attribute vec2 aPos; varying vec2 uv; void main(){gl_Position=vec4(aPos,0.0,1.0);uv=aPos*0.5+0.5;}""",
             """precision mediump float; varying vec2 uv; uniform vec2 uPoint; uniform float uAspect;
@@ -140,6 +167,32 @@ class GpuScene {
                 alpha=(1.0-smoothstep(0.003,0.010,abs(r-radius)))*0.62;
               }
               gl_FragColor=vec4(rgb,alpha*uStrength);}""")
+        skyProgram=program(
+            """attribute vec2 aPos; varying vec2 uv; void main(){gl_Position=vec4(aPos,0.0,1.0);uv=aPos*0.5+0.5;}""",
+            """precision mediump float; varying vec2 uv;
+            uniform vec3 uTop; uniform vec3 uHorizon; uniform vec2 uBody;
+            uniform float uAspect; uniform float uMoon; uniform float uStars; uniform float uBodyVisibility;
+            ${WorldLookShader.sky}
+            void main(){
+              vec3 sky=mix(uHorizon,uTop,smoothstep(0.32,1.0,uv.y));
+              vec2 grid=uv*vec2(24.0,24.0/uAspect);
+              vec2 cell=floor(grid);
+              float n=fract(sin(mod(dot(cell,vec2(37.3,47.7)),6.28318))*17.7);
+              float star=step(.91,n)*(1.0-smoothstep(.033,.120,length(fract(grid)-vec2(.5,.5))));
+              sky+=vec3(.46,.56,.66)*star*uStars*smoothstep(.41,.88,uv.y);
+              vec2 d=(uv-uBody)*vec2(uAspect,1.0)/min(1.0,uAspect);
+              float r=length(d);
+              float disc=1.0-smoothstep(.034,.040,r);
+              float crescent=disc*smoothstep(.030,.035,length(d-vec2(.019,.009)));
+              float glow=(1.0-smoothstep(.035,.108,r))*(1.0-.65*uMoon);
+              vec3 sun=mix(vec3(1.0,.77,.48),vec3(1.0,.95,.68),smoothstep(.59,.88,uBody.y));
+              vec3 col=mix(sun,vec3(.91,.94,1.0),uMoon);
+              sky=mix(sky,col,.29*glow*uBodyVisibility);
+              gl_FragColor=vec4(habitatSkyLook(mix(sky,col,mix(disc,crescent,uMoon)*uBodyVisibility),uv),1.0);
+            }""")
+        skyLocations[0]=glGetAttribLocation(skyProgram,"aPos")
+        for((i,name) in listOf("uTop","uHorizon","uBody","uAspect","uMoon","uStars","uWorldLook","uBodyVisibility").withIndex())
+            skyLocations[i+1]=glGetUniformLocation(skyProgram,name)
         val ids=IntArray(2);glGenBuffers(2,ids,0);vbo=ids[0];bgVbo=ids[1]
         val q=buffer(8);q.put(floatArrayOf(-1f,-1f,1f,-1f,-1f,1f,1f,1f)).position(0)
         glBindBuffer(GL_ARRAY_BUFFER,bgVbo);glBufferData(GL_ARRAY_BUFFER,32,q,GL_STATIC_DRAW)
@@ -153,13 +206,77 @@ class GpuScene {
         for(k in ToyKind.entries){toyVbos[k.ordinal]=ids[k.ordinal+1];if(k!=ToyKind.IMPORTED)toyVertices[k.ordinal]=uploadMesh(RoomMeshes.toy(k),toyVbos[k.ordinal])}
     }
     fun setRoomTheme(value:RoomTheme){
+        habitatKey=null
         activeRoomTheme=value
         if(value==selectedRoomTheme)return
         selectedRoomTheme=value
         if(roomVbo!=0)roomVertices=uploadMesh(RoomMeshes.room(value),roomVbo)
     }
+    private val reactionVbos=IntArray(ReactionIcon.entries.size)
+    private val reactionVertices=IntArray(ReactionIcon.entries.size)
+    private val bubble=WallpaperBubble()
+    private val traceVbos=IntArray(RoomTraceKind.entries.size)
+    private val traceVertices=IntArray(RoomTraceKind.entries.size)
+    private var residentHit:FloatArray?=null
+    fun isResidentHit(x:Float,y:Float):Boolean{
+        val b=residentHit?:return false
+        return ((x-b[0])/b[2]).pow(2)+((y-b[1])/b[3]).pow(2)<=1f
+    }
+    private var leafVbo=0
+    private var leafVertices=0
+    private val savedReactionVp=FloatArray(16)
+    private var viewportLeft=0
+    private var viewportBottom=0
+    private var butterflyVbo=0
+    private var butterflyVertices=0
+    private var habitatKey: Pair<HouseZone,HouseStyle>? = null
+    private var bareHabitat=false
+    private var bridgeVisible=true
+    private var blockTerrain=false
+    private var shownCaveStage=0
+    private var islandCenter:RoomPoint?=null
+    private var cabinCache:Pair<HouseZone?,Float?>?=null
+    fun setHabitat(zone:HouseZone, style:HouseStyle, bare:Boolean=false,bridgeBuilt:Boolean=true,sandboxWorld:Boolean=false,caveStage:Int=0,
+        surfaceCenter:RoomPoint?=null,cabinZone:HouseZone?=null,cabinX:Float?=null){
+        val surface=surfaceCenter?.takeIf{sandboxWorld&&IslandSurface.isSurface(zone)}
+        val oldSurface=islandCenter!=null
+        islandCenter=surface
+        val cabinKey=cabinZone to cabinX
+        val cStage=if(zone==HouseZone.CAVE&&sandboxWorld)caveStage else 0
+        val key=Pair(zone,style)
+        if(surface!=null&&oldSurface&&habitatKey?.second==style&&bridgeVisible==bridgeBuilt&&cabinCache==cabinKey){
+            habitatKey=key
+            return
+        }
+        if(oldSurface==(surface!=null)&&habitatKey==key&&bareHabitat==bare&&bridgeVisible==bridgeBuilt&&blockTerrain==sandboxWorld&&shownCaveStage==cStage&&cabinCache==cabinKey)return
+        initRoom()
+        val roomMesh=(if(surface!=null)BlockIslandMeshes.surface(bridgeBuilt,cabinZone,cabinX) else if(sandboxWorld&&zone==HouseZone.CAVE)IslandCave.expansion(cStage) else if(sandboxWorld)BlockIslandMeshes.mesh(zone,bridgeBuilt) else null)?:when(zone){
+            HouseZone.CAVE->IslandCave.inside()
+            HouseZone.MOUNTAIN->mergeField(RoomMeshes.outdoor(zone),IslandCave.mountainGate())
+            HouseZone.LIVING->RoomMeshes.themed(style)
+            HouseZone.BEDROOM->RoomMeshes.bedroom(style)
+            HouseZone.KITCHEN->RoomMeshes.kitchen(style)
+            HouseZone.GARDEN->if(bare)RoomMeshes.outdoor(zone) else RoomMeshes.garden(style)
+            else->RoomMeshes.outdoor(zone,includeBridge=bridgeBuilt)
+        }
+        roomVertices=uploadMesh(roomMesh,roomVbo)
+        habitatKey=key
+        cabinCache=cabinKey
+        bareHabitat=bare
+        bridgeVisible=bridgeBuilt
+        blockTerrain=sandboxWorld
+        shownCaveStage=cStage
+    }
+    private fun mergeField(a:Geometry,b:Geometry)=Geometry(a.xyz+b.xyz,a.colors+b.colors,
+        emissive=(a.emissive?:IntArray(a.triangleCount))+(b.emissive?:IntArray(b.triangleCount)))
     fun uploadProp(g:Geometry?){initRoom();toyVertices[ToyKind.IMPORTED.ordinal]=if(g==null)0 else uploadMesh(g.copy(rig=null,joints=null,weights=null),toyVbos[ToyKind.IMPORTED.ordinal])}
+    fun canCloseEyes()=blinkVbo!=0
     fun upload(g:Geometry?){
+        if(blinkVbo!=0){
+            glDeleteBuffers(1,intArrayOf(blinkVbo),0)
+            blinkVbo=0
+        }
+        blinkNormAvailable=false;blinkBinary=false
         vertices=0
         rig=g?.rig
         actorBounds=if(g==null)emptyArray() else Array(if(g.rig==null)1 else HumanoidRig.COUNT){Bounds()}
@@ -176,6 +293,27 @@ class GpuScene {
             if(!included)actorBounds[0].include(g.xyz,i*3)
         }
         vertices=uploadMesh(g,vbo)
+        // Additional attributes are optional (only the actor, only authored morphs).
+        // GLES 2 guarantees eight active attributes; these occupy slots seven and eight.
+        val blink=g.blinkDelta
+        if(blink!=null){
+            val id=IntArray(1)
+            glGenBuffers(1,id,0);blinkVbo=id[0]
+            val normal=g.blinkNormal
+            blinkNormAvailable=normal!=null;blinkBinary=g.blinkBinary
+            val d=buffer(blink.size*(if(normal==null)1 else 2))
+            for(i in blink.indices step 3){
+                d.put(blink,i,3)
+                if(normal!=null)d.put(normal,i,3)
+            }
+            d.position(0)
+            glBindBuffer(GL_ARRAY_BUFFER,blinkVbo)
+            glBufferData(GL_ARRAY_BUFFER,d.capacity()*4,d,GL_STATIC_DRAW)
+            glBindBuffer(GL_ARRAY_BUFFER,0)
+            if(glGetError()!=GL_NO_ERROR){
+                glDeleteBuffers(1,id,0);blinkVbo=0;blinkNormAvailable=false
+            }
+        }
     }
     private fun uploadMesh(g:Geometry,bufferId:Int):Int{
         val a=g.xyz
@@ -205,74 +343,590 @@ class GpuScene {
         check(glGetError()==GL_NO_ERROR){"GPU model upload failed"}
         return g.triangleCount*3
     }
-    internal fun draw(w:Int,h:Int,pose:Pose,settings:SceneSettings,light:Float,time:Float,action:Action,room:RoomFrame,tumble:OrientationTumble.Frame=OrientationTumble.Frame(),lockScreen:Boolean=false){
+    internal fun draw(w:Int,h:Int,pose:Pose,settings:SceneSettings,light:Float,time:Float,action:Action,room:RoomFrame,tumble:OrientationTumble.Frame=OrientationTumble.Frame(),lockScreen:Boolean=false,autoFraming:AutomaticCamera.Frame=AutomaticCamera.Frame(settings.camera),bedside:Float=0f,fixedHigh:Boolean=false,activity:ActivityPose?=null,viewport:WallpaperViewport?=null,reclined:Boolean=false,butterfly:Boolean=false,restAmount:Float=1f,reaction:ReactionCue?=null,leaf:Boolean=false,blink:Float=0f,trace:RoomTrace?=null,speechCue:SpeechCue?=null,sleepTime:Float=0f,craft:CraftWorld.State?=null,craftAction:CraftWorld.State?=null,
+                      campRest:Boolean=false,useBench:Boolean=false,useTop:Boolean=false,skyFrame:DaySky.Frame?=null,fieldTime:Float=0f,sleepShake:Float=0f,
+                      farm:IslandLife.State=IslandLife.State(),farmWork:IslandLife.Phase?=null,ranch:Boolean=false,
+                      keepsake:Boolean=false,observed:Int=0,targets:Boolean=false,wetness:Float=0f,rainShelter:Boolean=false,powerLantern:Boolean=false,settlement:IslandSettlement.State?=null,cowFrame:IslandCow.Frame?=null,
+                      founding:IslandFounding.State?=null,food:IslandForage.State?=null,drift:Boolean=false,readingDrift:Boolean=false,
+                      windChime:Boolean=false,giftBox:Boolean=false,thinking:Boolean=false,ballGift:Boolean=false,
+                      sandbox:IslandSandbox.State?=null,sandboxWork:Boolean=false,
+                      aboard:Boolean=false,islandInsideSleep:Boolean=false,islandMatSleep:Boolean=false,fishingVisual:IslandFishing.Frame?=null,islandEncounter:IslandProvisions.Event?=null,encounterSeconds:Float=0f,wildAnimals:List<IslandWildlife.Animal> = emptyList(),islandFootprints:List<IslandFootprints.Mark> = emptyList()){
         if(w<1||h<1)return
+        val playing=activity?.copy(handless=activity.handless || rig?.hasHands()!=true)
         val aspect=w.toFloat()/h
-        glViewport(0,0,w,h)
-        glClearColor(.82f*light,.70f*light,.77f*light,1f);glClear(GL_COLOR_BUFFER_BIT or GL_DEPTH_BUFFER_BIT)
+        viewportLeft=viewport?.left?:0
+        viewportBottom=viewport?.glBottom?:0
+        glViewport(viewportLeft,viewportBottom,w,h)
+        val sky=when(habitatKey?.first){
+            HouseZone.SEA->0xc8e3e3
+            HouseZone.RIVER->0xc9dcd1
+            HouseZone.MOUNTAIN->0xcfdce9
+            HouseZone.CAVE->0x292738
+            HouseZone.FOREST->0xd7dfcf
+            else->0xd1b3c4
+        }
+        glClearColor(((sky shr 16) and 255)*light/255f,((sky shr 8) and 255)*light/255f,(sky and 255)*light/255f,1f)
+        glClear(GL_COLOR_BUFFER_BIT or GL_DEPTH_BUFFER_BIT)
+        if(skyFrame!=null&&habitatKey?.first?.let(FieldTravel::isOutdoor)==true)drawSky(skyFrame,aspect,settings.worldLook.shaderId)
         glEnable(GL_DEPTH_TEST);glDepthFunc(GL_LEQUAL);glUseProgram(modelProgram)
+        glUniform1f(worldLookUniform,settings.worldLook.shaderId)
         val xRange=maxOf(1f,aspect);val yRange=xRange/aspect
         val distance=room.actor.d
         val near=.12f
         val layout=settings.layout()
-        val camera=settings.camera.projection(xRange,yRange,near,layout.y)
+        val activeCamera=if(lockScreen)settings.camera else autoFraming.camera
+        val camera=activeCamera.projection(xRange,yRange,near,layout.y)
         Matrix.frustumM(p,0,camera.left,camera.right,camera.bottom,camera.top,near,40f)
         Matrix.setIdentityM(view,0)
         Matrix.translateM(view,0,0f,0f,-6f)
-        Matrix.rotateM(view,0,-settings.camera.pitch,1f,0f,0f)
-        Matrix.rotateM(view,0,-settings.camera.yaw,0f,1f,0f)
+        Matrix.rotateM(view,0,-activeCamera.pitch,1f,0f,0f)
+        Matrix.rotateM(view,0,-activeCamera.yaw,0f,1f,0f)
         Matrix.translateM(view,0,0f,0f,6f)
+        val high=fixedHigh&&!lockScreen
+        if(high){
+            val b=BedsideCamera.highAngle()
+            Matrix.setLookAtM(view,0,b.eye.x,b.eye.y,b.eye.z,b.target.x,b.target.y,b.target.z,0f,1f,0f)
+            val hw=xRange*near/6f*1.52f
+            val hh=yRange*near/6f*1.52f
+            Matrix.frustumM(p,0,-hw,hw,-hh,hh,near,40f)
+        }
         Matrix.multiplyMM(vp,0,p,0,view,0)
         val unit=min(xRange,yRange)
-        val size=min(xRange*1.46f,yRange*1.30f)*layout.scaleFactor()*.68f
+        val posedSize=min(xRange*1.46f,yRange*1.30f)*layout.scaleFactor()*.68f
+        val rest=if(reclined)restAmount.coerceIn(0f,1f)else 0f
+        val size=posedSize+(min(posedSize,1.12f)-posedSize)*rest
         val floor=-.64f*yRange
-        val actorY=floor+RoomMeshes.rugHeight(activeRoomTheme,room.actor.x,distance)*yRange+pose.jump*size+pose.lift*.8f*yRange
+        val terrain=if(sandbox!=null){
+            when {
+                sandbox.houseStage>=1&&sandbox.site?.zone==habitatKey?.first&&
+                    kotlin.math.abs(room.actor.x-IslandSandbox.siteX(sandbox))<=IslandCabin.WALL_X&&
+                    distance in IslandCabin.FRONT_D..IslandCabin.BACK_D -> IslandCabin.FLOOR_TOP
+                habitatKey?.first==HouseZone.RIVER -> FieldLife.bridgeHeight(room.actor.x,distance,bridgeVisible)
+                else -> islandCenter?.let{IslandTerrain.worldHeight(room.actor.x+it.x,distance+it.d)}
+                    ?:habitatKey?.first?.let{IslandTerrain.height(it,room.actor.x,distance)}?:0f
+            }
+        }else habitatKey?.let{(zone,style)->when(zone){
+            HouseZone.LIVING -> RoomMeshes.themedRugHeight(style,room.actor.x,distance)
+            HouseZone.GARDEN -> if(bareHabitat)0f else FieldLife.surfaceHeight(zone,room.actor.x,distance,bridgeVisible)
+            else -> FieldLife.surfaceHeight(zone,room.actor.x,distance,bridgeVisible)
+        }}
+            ?:RoomMeshes.rugHeight(activeRoomTheme,room.actor.x,distance)
+        val benchSit=useBench&&action==Action.IDLE
+        val support=if(campRest)if(sandbox!=null)if(islandInsideSleep)IslandCabin.BED_TOP else if(islandMatSleep)IslandCabin.MAT_TOP else IslandCabin.LEAF_TOP else if(settlement?.isNew==true||founding!=null).008f else .134f else RoomMeshes.sleepSupportHeight(settings.houseStyle)
+        val actorY=floor+(terrain+(support-terrain)*rest+if(benchSit).215f else 0f)*yRange+pose.jump*size+pose.lift*.8f*yRange+if(aboard).10f*yRange else 0f
         // Push in on the face during contact while keeping it above the lower-center UI.
-        if(vertices>0 && action==Action.PRESS && pose.contact>.01f){
+        val isPress=action==Action.PRESS && pose.contact>.01f
+        val portrait=if(lockScreen||isPress)0f else autoFraming.faceMix
+        if(!high && vertices>0 && (isPress||portrait>.01f)){
             pointIn[0]=room.actor.x*xRange;pointIn[1]=actorY+.88f*size*pose.squash
             pointIn[2]=-distance;pointIn[3]=1f
             Matrix.multiplyMV(pointClip,0,vp,0,pointIn,0)
-            if(pointClip[3]>near){
+            if(pointClip[3]>near && (isPress || abs(pointClip[0])<pointClip[3] && abs(pointClip[1])<pointClip[3])){
                 val focusX=(pointClip[0]/pointClip[3]).coerceIn(-.92f,.92f)
                 val focusY=(pointClip[1]/pointClip[3]).coerceIn(-.92f,.92f)
-                val mix=pose.contact.coerceIn(0f,1f)
+                val mix=if(isPress)pose.contact.coerceIn(0f,1f) else portrait.coerceIn(0f,1f)
+                val strength=if(isPress)1.45f else .28f
                 val halfX=(camera.right-camera.left)*.5f
                 val halfY=(camera.top-camera.bottom)*.5f
-                val zoomHalfX=halfX/(1f+1.45f*mix)
-                val zoomHalfY=halfY/(1f+1.45f*mix)
-                val cx=(camera.right+camera.left)*.5f+focusX*halfX*mix
-                val cy=(camera.top+camera.bottom)*.5f+(focusY*halfY-.18f*zoomHalfY)*mix
+                val zoomHalfX=halfX/(1f+strength*mix)
+                val zoomHalfY=halfY/(1f+strength*mix)
+                val follow=if(isPress)mix else mix*.57f
+                val cx=(camera.right+camera.left)*.5f+focusX*halfX*follow
+                val cy=(camera.top+camera.bottom)*.5f+(focusY*halfY-.18f*zoomHalfY)*follow
                 Matrix.frustumM(p,0,cx-zoomHalfX,cx+zoomHalfX,cy-zoomHalfY,cy+zoomHalfY,near,40f)
                 Matrix.multiplyMM(vp,0,p,0,view,0)
             }
         }
         Matrix.setIdentityM(m,0)
-        val rolling=tumble.radians!=0f && action!=Action.PRESS && action!=Action.GLASS_CRASH
+        val rolling=!reclined&&tumble.radians!=0f && action!=Action.PRESS && action!=Action.GLASS_CRASH
         val rollX=if(rolling)(room.actor.x+tumble.slide).coerceIn(-.72f,.72f) else room.actor.x
-        Matrix.translateM(m,0,rollX*xRange,actorY+(if(rolling)tumble.hop*size else 0f),-distance)
+        Matrix.translateM(m,0,rollX*xRange,actorY+(if(rolling)tumble.hop*size else 0f)+(playing?.bodyBounce?:0f)*size,-distance)
         if(rolling){
             Matrix.translateM(m,0,0f,.50f*size,0f)
             Matrix.rotateM(m,0,tumble.radians*180f/PI.toFloat(),0f,0f,1f)
             Matrix.translateM(m,0,0f,-.50f*size,0f)
         }
-        Matrix.rotateM(m,0,pose.roll*180f/PI.toFloat(),0f,0f,1f)
-        Matrix.rotateM(m,0,pose.yaw*180f/PI.toFloat()+if(rig==null)pose.gazeYaw else 0f,0f,1f,0f)
-        if(rig==null)Matrix.rotateM(m,0,pose.gazePitch*.35f,1f,0f,0f)
-        Matrix.scaleM(m,0,size*pose.wide,size*pose.squash,size)
+        val sleep=SleepMotion.sample(sleepTime,rig?.hasFeet()==true)
+        if(reclined){
+            Matrix.rotateM(m,0,-86f*rest,1f,0f,0f)
+            Matrix.rotateM(m,0,(sleep.turn+sleepShake)*rest,0f,1f,0f)
+        }
+        else Matrix.rotateM(m,0,pose.roll*180f/PI.toFloat(),0f,0f,1f)
+        Matrix.rotateM(m,0,pose.yaw*180f/PI.toFloat()+if(rig==null)pose.gazeYaw+(playing?.gazeYaw?:0f) else 0f,0f,1f,0f)
+        if(rig==null)Matrix.rotateM(m,0,pose.gazePitch*.35f+(playing?.gazePitch?:0f)*.35f,1f,0f,0f)
+        Matrix.scaleM(m,0,size*pose.wide*(1f+sleep.wobble),size*pose.squash*(1f-.65f*sleep.wobble),size)
         m.copyInto(actorMatrix)
-        val palette=rig?.palette(time,action,pose)?:identityPalette
+        val presentationPose=if(playing==null)pose else pose.copy(
+            gazePitch=pose.gazePitch+playing.gazePitch,gazeYaw=pose.gazeYaw+playing.gazeYaw
+        )
+        val palette=rig?.palette(time,action,presentationPose,playing?.takeUnless { it.handless },sleep,benchSit)?:identityPalette
         if(lockScreen!=wasLockScreen){glassPinned=false;wasLockScreen=lockScreen}
+        // Use a fixed reference roll: breathing and body micro-motion must not wag the view.
+        if(bedside>0f && !lockScreen && !high && vertices>0){
+            val root=BedsideCamera.Position(actorMatrix[12],actorMatrix[13]-pose.jump*size,-distance)
+            val bed=if(reclined)BedsideCamera.reclinedShot(root,size,aspect,fieldTime)
+                else BedsideCamera.shot(root,size,BedsideCamera.anchorRoll(pose.roll),aspect)
+            val b=BedsideCamera.blendView(view,bed,bedside)
+            Matrix.setLookAtM(view,0,b.eye.x,b.eye.y,b.eye.z,b.target.x,b.target.y,b.target.z,0f,1f,0f)
+            val hw=(camera.right-camera.left)*.5f
+            val hh=(camera.top-camera.bottom)*.5f
+            val px=BedsideCamera.mix((camera.right+camera.left)*.5f,0f,bedside)
+            val py=BedsideCamera.mix((camera.top+camera.bottom)*.5f,0f,bedside)
+            Matrix.frustumM(p,0,px-hw,px+hw,py-hh,py+hh,near,40f)
+            Matrix.multiplyMM(vp,0,p,0,view,0)
+        }
         if(lockScreen&&vertices>0)fitLockScreen(palette)
         initRoom();Matrix.setIdentityM(m,0);Matrix.translateM(m,0,0f,floor,0f);Matrix.scaleM(m,0,xRange,yRange,1f)
+        val backdrop=islandCenter
+        if(backdrop!=null)Matrix.translateM(m,0,-backdrop.x,0f,backdrop.d)
         drawMesh(roomVbo,roomVertices,identityPalette,0,light)
+        if(backdrop!=null&&!lockScreen&&islandFootprints.isNotEmpty())
+            drawIslandFootprints(islandFootprints,backdrop,floor,xRange,yRange,light)
+        val craftZone=habitatKey?.first
+        val zoneOrigin=craftZone?.let(IslandSurface::origin)
+        val regionX=if(zoneOrigin!=null&&backdrop!=null)zoneOrigin.x-backdrop.x else 0f
+        val regionD=if(zoneOrigin!=null&&backdrop!=null)zoneOrigin.d-backdrop.d else 0f
+        fun prop(kind:String,x:Float,d:Float,scale:Float=1f,yaw:Float=0f){
+            drawCraftProp(kind,(x+regionX)*xRange,floor,-d-regionD,xRange*scale,yRange*scale,scale,light,yaw)
+        }
+        if(sandbox!=null){
+            for(a in wildAnimals)drawCraftProp(a.key,(a.x+regionX)*xRange,floor+a.y*yRange,-a.d-regionD,
+                xRange*a.scale*a.spread,yRange*a.scale,a.scale,light,a.yaw)
+            val work=sandbox.active
+            val site=sandbox.site
+            val siteX=IslandSandbox.siteX(sandbox)
+            val here=site?.zone==craftZone
+            val builtSite=here&&sandbox.houseStage>0
+            if(here&&sandbox.cleared)prop("open_plot",siteX,10.26f,1.18f)
+            if(here&&sandbox.shelter&&!sandbox.leanTo&&sandbox.houseStage==0&&!sandbox.framed)prop("cabin_leaf",siteX,IslandCabin.CENTER_D)
+            if(here&&sandbox.leanTo&&sandbox.houseStage==0&&!sandbox.framed)prop("cabin_awning",siteX,IslandCabin.CENTER_D)
+            if(here&&sandbox.shelter&&sandbox.houseStage>=2)prop("leaf_lean",siteX-1.55f,10.05f,.61f)
+            if(here&&sandbox.upgraded)prop("wing_canopy",siteX+.77f,10.23f,1.02f)
+            if(here && (sandbox.fireRing || sandbox.hearth)){
+                prop(if(sandbox.stove)"stone_stove" else "stone_ring",.61f,7.28f)
+                if(sandbox.hearth&&!sandbox.stove)prop("island_hearth",.61f,7.28f,.67f)
+            }
+            if(reclined&&!islandInsideSleep) {
+                if(islandMatSleep)prop("cabin_mat",room.actor.x,distance+.80f)
+                else prop("cabin_leaf_bed",room.actor.x,distance)
+            }
+            val pile=IslandSandbox.stockpile(sandbox)
+            if(pile.zone==craftZone){
+                val pp=pile.point
+                for(i in 0 until sandbox.logs.coerceAtMost(10)){
+                    val row=i/3
+                    drawCraftProp("logs",(pp.x-.20f+(i%3)*.19f)*xRange,floor+row*.099f*yRange,
+                        -(pp.d+.46f),xRange*.35f,yRange*.35f,.35f,light,12f)
+                }
+                for(i in 0 until sandbox.planks.coerceAtMost(10))
+                    drawCraftProp("plank_supply",(pp.x+.36f)*xRange,floor+(i*.037f)*yRange,-(pp.d+.53f),
+                        xRange,yRange,1f,light,7f)
+            }
+            if(craftZone==HouseZone.FOREST){
+                for(i in 0..3){
+                    val px=-.82f+i*.48f
+                    val pd=if(here&&(sandbox.shelter||sandbox.framed||sandbox.houseStage>0))12.75f+(i%2)*.57f else 9.49f+(i%2)*.53f
+                    if(i<sandbox.forestStock)prop("sapling",px,pd,1.04f)
+                    else prop("stump",px,pd,.92f)
+                }
+                if(sandbox.replanted>0&&sandbox.groveDue>0L)prop("sprout",.44f,if(here&&(sandbox.shelter||sandbox.framed||sandbox.houseStage>0))13.07f else 8.70f,.86f)
+            }
+            if(craftZone==HouseZone.SEA&&sandbox.dock)prop("shore_dock",-.40f,12.65f,1.10f)
+            if(craftZone==HouseZone.SEA&&sandbox.boat){
+                val afloat=aboard
+                val bx=if(afloat)room.actor.x else -.90f
+                val bd=if(afloat)distance else 13.15f
+                drawCraftProp("island_skiff",bx*xRange,floor+(if(afloat).018f*sin(fieldTime*3f)*yRange else 0f),-bd,xRange,yRange,1f,light,if(afloat)3f*sin(fieldTime*2f) else 26f)
+            }
+            if(islandEncounter!=null){
+                val tt=encounterSeconds
+                val ax=room.actor.x
+                when(islandEncounter){
+                    IslandProvisions.Event.BEES -> for(i in 0..2){
+                        val a=tt*(6.1f+i*.38f)+i*2.1f
+                        drawCraftProp("island_bee",(ax-.28f+sin(a)*.21f)*xRange,
+                            floor+(.36f+i*.11f+.05f*cos(a))*yRange,-(distance+.31f+cos(a)*.22f),
+                            xRange*.80f,yRange*.80f,.8f,light,a*57.3f)
+                    }
+                    IslandProvisions.Event.CRAB -> {
+                        val c=(tt/7.5f).coerceIn(0f,1f)
+                        val cx=(ax-.48f+sin(c*3.141593f)*.82f)
+                        prop("island_crab",cx,distance+.18f,.96f)
+                        if(c<.77f)drawCraftProp("logs",cx*xRange,floor+.16f*yRange,-(distance+.17f),xRange*.28f,yRange*.28f,.28f,light,48f)
+                        else prop("logs",cx,distance+.18f,.30f)
+                    }
+                    IslandProvisions.Event.BIG_FISH -> {
+                        val arc=sin((tt/2.7f).coerceIn(0f,1f)*3.141593f)
+                        if(tt<=2.7f)drawCraftProp("caught_fish",(ax+.49f+tt*.12f)*xRange,floor+(.09f+arc*.68f)*yRange,
+                            -(distance+.47f),xRange*1.08f,yRange*1.08f,1.08f,light,33f,40f-tt*32f)
+                    }
+                }
+            }
+            if(wetness>.32f&&action==Action.WANDER&&craftZone in setOf(HouseZone.FOREST,HouseZone.GARDEN,HouseZone.RIVER)&&
+                craftZone?.let{IslandFooting.at(it,room.actor,sandbox.bridgeReady,wetness)}==IslandFooting.MUD)
+                for(i in 0..2){
+                    val phase=(fieldTime*2.5f+i*.13f)%1f
+                    if(phase<.59f)drawCraftProp("mud_drop",(room.actor.x+(i-1)*.12f)*xRange,floor+(.013f+.065f*sin(phase*5.3f))*yRange,
+                        -(distance+.13f+phase*.26f),xRange*.45f,yRange*.45f,.45f,light)
+                }
+            if((builtSite||here&&sandbox.framed)&&site!=null){
+                if(builtSite)prop("cabin_deck",siteX,IslandCabin.CENTER_D)
+                if(sandbox.houseStage>=2)prop(if(islandInsideSleep)"cabin_walls_cut" else "cabin_walls",siteX,IslandCabin.CENTER_D)
+                else if(sandbox.framed)prop("cabin_frame",siteX,IslandCabin.CENTER_D)
+                if(sandbox.houseStage>=3&&!islandInsideSleep)prop(when{
+                    sandbox.roofLeaks->"cabin_roof_leak"
+                    sandbox.wear.roof>=IslandDurability.ROOF_WEAR_MAX/2->"cabin_roof_worn"
+                    else->"cabin_roof"
+                },siteX,IslandCabin.CENTER_D)
+                if(sandbox.houseStage>=3)prop("cabin_bed",siteX,IslandCabin.CENTER_D)
+                else if(sandbox.houseStage==2&&sandbox.dryLeaves>0)prop("cabin_mat",siteX,IslandCabin.CENTER_D)
+                if(windChime)drawCraftProp("wind_chime",(siteX-.44f)*xRange,floor+.59f*yRange,-9.75f,xRange,yRange,1f,light,0f,5f*sin(fieldTime*2.2f))
+                if(sandbox.toy)prop("top",siteX+.40f,8.86f,.95f,if(sandboxWork&&work==IslandSandbox.Task.TOY)fieldTime*420f else 0f)
+            }
+            if(ballGift&&craftZone==HouseZone.GARDEN)prop("gift_ball",.22f,7.18f,1f)
+            if(craftZone==HouseZone.RIVER&&sandbox.bridgeStage==1)
+                prop("bridge_planks",.17f,7.90f,.98f)
+            if(craftZone==HouseZone.RIVER&&sandbox.bridgeBuilt&&sandbox.wear.bridgeWarning){
+                val deckY=floor+FieldLife.bridgeHeight(.43f,7.9f,true)*yRange
+                drawCraftProp("bridge_rough",.43f*xRange,deckY,-7.9f,xRange,yRange,1f,light)
+                if(!sandbox.bridgeReady)drawCraftProp("bridge_stop",.04f*xRange,floor,-7.9f,xRange,yRange,1f,light,90f)
+            }
+            if(craftZone==HouseZone.GARDEN&&cowFrame!=null) {
+                prop("cow_fence_"+cowFrame.fence.name.lowercase(java.util.Locale.ROOT),IslandCow.GATE,(IslandCow.FRONT+IslandCow.BACK)*.5f)
+                val gait=cowFrame.walk*sin(fieldTime*16f)
+                drawCraftProp("block_cow",cowFrame.position.x*xRange,floor+abs(gait)*.018f*yRange,-cowFrame.position.d,xRange,yRange,1f,light,cowFrame.yaw,gait*4f-cowFrame.bump*5f)
+                if(cowFrame.feed)prop("hay_feed",IslandCow.GATE,IslandCow.FEED_D+.30f,.82f)
+            }
+            if(craftZone==HouseZone.GARDEN){
+                for((index,plot) in sandbox.cultivation.plots.withIndex()){
+                    val at=IslandCultivation.point(index)
+                    val stage=plot.stage(sandbox.islandMillis)
+                    if(stage!=IslandCultivation.Stage.WILD)prop("furrows",at.x,at.d+.22f,.80f)
+                    if(stage==IslandCultivation.Stage.GROWING||stage==IslandCultivation.Stage.RIPE)
+                        for(j in -1..1)prop(if(stage==IslandCultivation.Stage.RIPE)"crop" else "sprout",at.x+j*.28f,at.d+.22f,.80f)
+                }
+            }
+            val workZone=IslandSandbox.target(sandbox).zone
+            if(work!=null&&craftZone==workZone&&action!=Action.SLEEP&&(!lockScreen||work!=IslandSandbox.Task.READ_NEWS)){
+                val target=IslandSandbox.target(sandbox).point
+                when(work){
+                    IslandSandbox.Task.BRANCH -> prop("logs",target.x-.27f,target.d+.11f,.40f)
+                    IslandSandbox.Task.STONE,IslandSandbox.Task.PEBBLES,IslandSandbox.Task.CAVE_DIG -> prop("stone",target.x-.25f,target.d+.11f,.68f)
+                    IslandSandbox.Task.DRIFTWOOD -> prop("logs",target.x-.19f,target.d+.16f,.62f)
+                    IslandSandbox.Task.FIBER,IslandSandbox.Task.PLANT -> prop("sprout",target.x-.25f,target.d+.17f,.87f)
+                    IslandSandbox.Task.GATHER_CLAY->prop("clay_lump",target.x-.22f,target.d+.13f,.88f)
+                    IslandSandbox.Task.BUILD_HEARTH,IslandSandbox.Task.BUILD_STOVE->prop("stone",target.x-.24f,target.d+.12f,.72f)
+                    IslandSandbox.Task.GATHER_GRASS->prop("sprout",target.x-.25f,target.d+.12f,.94f)
+                    IslandSandbox.Task.DRY_HAY,IslandSandbox.Task.FEED_COW->prop("hay_feed",target.x-.22f,target.d+.12f,.85f)
+                    IslandSandbox.Task.FIRST_FIRE,IslandSandbox.Task.COOK_FISH -> if(!sandbox.hearth)prop("firewood",target.x+.20f,target.d+.06f,.82f)
+                    IslandSandbox.Task.MAKE_KNIFE -> prop("stone",target.x-.17f,target.d+.09f,.58f)
+                    IslandSandbox.Task.BUILD_DOCK,IslandSandbox.Task.BUILD_BOAT,IslandSandbox.Task.LEAF_SHELTER,IslandSandbox.Task.HUT_UPGRADE ->
+                        prop("logs",target.x-.30f,target.d+.11f,.63f)
+                    IslandSandbox.Task.CHOP -> {
+                        prop(if(sandbox.elapsed>=2500)"stump" else "sapling",target.x+.13f,target.d-.37f,.93f)
+                        if(sandboxWork&&IslandChopMotion.at(sandbox.elapsed).hit){
+                            val u=((sandbox.elapsed%980)-706L).coerceAtLeast(0L)/100f
+                            drawCraftProp("wood_chip",(target.x+.14f+u*.23f)*xRange,floor+(.36f+.08f*sin(u*3f))*yRange,
+                                -(target.d-.38f),xRange*.48f,yRange*.48f,.48f,light,48f*u,32f*u)
+                        }
+                    }
+                    IslandSandbox.Task.FORAGE -> if(sandbox.elapsed<850)prop(sandboxFood(sandbox),target.x-.27f,target.d+.10f,1.02f)
+                    IslandSandbox.Task.FARM -> {
+                        prop("furrows",target.x-.23f,target.d+.39f,.78f)
+                        prop(if(sandbox.elapsed>2200)"crop" else "sprout",target.x-.24f,target.d+.37f,1.10f)
+                    }
+                    IslandSandbox.Task.READ_NEWS -> if(!sandboxWork)prop("drift_bottle",target.x+.22f,target.d+.29f,1.12f)
+                    IslandSandbox.Task.MAKE_AXE,IslandSandbox.Task.TOY -> {
+                        prop("logs",target.x+.23f,target.d+.23f,.50f)
+                        prop("stone",target.x-.25f,target.d+.19f,.57f)
+                    }
+                    IslandSandbox.Task.SURVEY,IslandSandbox.Task.FOUNDATION -> {
+                        prop("site_markers",siteX,10.26f,1.13f)
+                    }
+                    IslandSandbox.Task.BRIDGE_DECK,IslandSandbox.Task.BRIDGE_RAILS -> prop("logs",target.x-.27f,target.d+.19f,.56f)
+                    else->Unit
+                }
+            }
+        }
+        val foundingZone=founding?.let(IslandFounding::plotZone)
+        val plotDx=founding?.let(IslandFounding::plotOffset)?:0f
+        val newCamp=(settlement?.isNew==true||founding!=null) && craft?.mode==CraftWorld.Mode.EMPTY
+        val clearing=newCamp && craft?.stage==0
+        if(newCamp&&craftZone==(foundingZone?:HouseZone.GARDEN)&&craft!=null){
+            if(craft.stage==0&&(settlement?.phase in setOf(IslandSettlement.Phase.STAKE,IslandSettlement.Phase.READY)||founding?.phase in setOf(IslandFounding.Phase.MAKE_AXE,IslandFounding.Phase.HOUSE))){
+                val posts=craftAction?.act==CraftWorld.Act.BUILD&&craftAction.elapsed>=1800L
+                prop("site_markers",-.64f+plotDx,10.28f,1.10f)
+                if(posts&&!reclined)prop("shelter_posts",-1.13f+plotDx,8.90f,1.4f)
+            }
+            if(craft.stage in 1..2&&!reclined)prop("rain_shelter",-1.13f+plotDx,8.90f,1.4f)
+        }
+        if(settlement?.phase==IslandSettlement.Phase.BRANCH&&craftZone==HouseZone.FOREST)prop("logs",-.88f,7.72f,.56f)
+        if(settlement?.phase==IslandSettlement.Phase.STONE&&craftZone==HouseZone.RIVER)prop("stone",-.60f,7.02f,.61f)
+        if(founding!=null&&craftZone==foundingZone&&craft!=null&&founding.hasHome&&!reclined){
+            prop("floor",-.64f+plotDx,10.28f,1.14f);prop("walls",-.64f+plotDx,10.28f,1.14f);prop("roof",-.64f+plotDx,10.28f,1.14f)
+        }
+        if(craft!=null&&craftZone==(foundingZone?:HouseZone.GARDEN)){
+            if(craft.mode==CraftWorld.Mode.EMPTY){
+                if(craft.stage<3&&!newCamp){if(!reclined)prop("tent",-1.10f,9.2f,.89f,-8f);prop("bedroll",-.48f,8.94f,1.55f)}
+                if(craft.stage>=1)prop("floor",-.64f+plotDx,10.28f,1.14f)
+                if(craft.stage>=2)prop("walls",-.64f+plotDx,10.28f,1.14f)
+                if(craft.stage>=3&&!reclined)prop("roof",-.64f+plotDx,10.28f,1.14f)
+            }
+            if(!clearing&&(founding==null||founding.phase>=IslandFounding.Phase.HOUSE))prop("workshop",.16f,8.03f,.83f,-8f)
+            if(craft.wood||craftAction?.act==CraftWorld.Act.CRAFT&&craftAction.project!=CraftWorld.Project.FLOWER)
+                prop("logs",.24f,7.52f,1.02f)
+            val dug=craftAction?.act==CraftWorld.Act.DIG||craft.stone||craftAction?.carrying==CraftWorld.Material.STONE
+            if(!clearing||dug)prop(if(dug)"hole" else "stone",-.83f,6.99f)
+            if(craft.bench)prop("bench",-.59f,7.32f,1.1f)
+            if(craft.flower)prop("flower",.96f,6.95f,1.52f)
+            if(craft.top){
+                val spin=useTop||craftAction?.project==CraftWorld.Project.TOP&&craftAction.act==CraftWorld.Act.PLAY
+                prop("top",-.51f,6.19f,1.28f,if(spin)time*1050f else 0f)
+            }
+        }
+        if(founding!=null&&action!=Action.WANDER)when(founding.phase){
+            IslandFounding.Phase.BRANCH -> if(craftZone==HouseZone.FOREST)prop("logs",-.72f,7.84f,.48f)
+            IslandFounding.Phase.STONE -> if(craftZone==HouseZone.RIVER)prop("stone",-.58f,7.14f,.68f)
+            IslandFounding.Phase.MAKE_AXE -> if(craftZone==foundingZone){
+                prop("stone",-.52f+plotDx,8.60f,.60f);prop("logs",-.23f+plotDx,8.60f,.60f)
+            }
+            IslandFounding.Phase.BRIDGE -> if(craftZone==HouseZone.RIVER){
+                prop("logs",-.34f,8.27f,.69f)
+                if(founding.elapsed>1500)prop("shelter_posts",.05f,7.90f,.42f)
+                if(founding.elapsed>2900)prop("floor",.22f,7.90f,.43f,90f)
+            }
+            else->Unit
+        }
+        if(drift&&craftZone==HouseZone.SEA&&!lockScreen&&!readingDrift)
+            prop("drift_bottle",.57f,12.83f,1.23f,9f*sin(fieldTime*3f))
+        if(food!=null&&food.phase==IslandForage.Stage.GATHER&&food.food!=IslandForage.Food.FISH&&food.ms<1600L)
+            prop(food.food.key,food.food.point.x-.26f,food.food.point.d+.06f,1.20f)
+        if(giftBox&&!lockScreen&&craftZone in setOf(HouseZone.GARDEN,HouseZone.LIVING,HouseZone.SEA))prop("gift_box",.34f,7.23f,1.15f)
+        if(sandbox==null&&windChime&&craftZone in setOf(HouseZone.LIVING,foundingZone?:HouseZone.GARDEN))
+            drawCraftProp("wind_chime",-.70f*xRange,floor+.64f*yRange,-8.72f,xRange*1.10f,yRange*1.10f,1.10f,light,0f,6f*sin(fieldTime*2f))
+        if(sandbox==null&&craftZone==HouseZone.GARDEN&&!clearing&&(founding==null||founding.phase==IslandFounding.Phase.FREE)){
+            prop("furrows",-.98f,6.92f,.88f)
+            val matured=farm.phase in listOf(IslandLife.Phase.HARVEST,IslandLife.Phase.COOK,IslandLife.Phase.EAT)
+            val growing=farm.phase==IslandLife.Phase.GROW||farm.phase==IslandLife.Phase.WATER
+            if(matured||growing)for(i in 0..5){
+                if(farm.phase!=IslandLife.Phase.HARVEST||i.toFloat()/6f>=farm.progress)
+                    prop(if(matured)"crop" else "sprout",-1.29f+(i%3)*.28f,6.86f+(i/3)*.31f,
+                        if(growing).58f+farm.progress*.44f else .83f)
+            }
+            if(farmWork==IslandLife.Phase.WATER){
+                val sw=sin(time*5.4f)
+                prop("water_can",room.actor.x-.28f,room.actor.d+.04f,.79f,25f+sw*13f)
+                for(i in 0..2){
+                    val step=(time*2f+i*.32f)%1f
+                    prop("rain_drop",room.actor.x-.4f-step*.16f,room.actor.d+.11f,.65f*(1f-step*.42f),0f)
+                }
+            }
+            val haveRanch=farm.cycle>0||ranch
+            if(haveRanch&&cowFrame!=null){
+                prop("water_trough",1.94f,8.98f,.79f)
+                prop("cow_fence_"+cowFrame.fence.name.lowercase(java.util.Locale.ROOT),IslandCow.GATE,(IslandCow.FRONT+IslandCow.BACK)*.5f)
+                val gait=cowFrame.walk*sin(fieldTime*16f)
+                drawCraftProp(if(cowFrame.eat>.42f)"cow_eating" else "cow",cowFrame.position.x*xRange,
+                    floor+abs(gait)*.014f*yRange,-cowFrame.position.d,xRange,yRange,1f,light,cowFrame.yaw,gait*3f-cowFrame.bump*4f)
+                if(cowFrame.feed)prop("cow_feed",IslandCow.GATE,IslandCow.FEED_D+.34f,.64f)
+            }
+            prop("nest_box",-.95f,10.2f,.98f)
+            if(observed and 1!=0 && wetness<.4f && skyFrame?.moon==false)prop("perched_bird",-.95f,10.18f,.76f,11f*sin(fieldTime*1.20f))
+            if(rainShelter||powerLantern)prop("island_lantern",-.72f,8.23f,.76f)
+            if(observed and 4!=0)prop("observation_jar",.82f,7.44f,.78f)
+            if(craft?.stage!=3&&(farmWork==IslandLife.Phase.COOK||farmWork==IslandLife.Phase.EAT))prop("island_pot",-.89f,7.39f,.87f)
+        }
+        if(craftZone==HouseZone.KITCHEN&&(farmWork==IslandLife.Phase.COOK||farmWork==IslandLife.Phase.EAT))
+            prop("island_pot",.86f,8.67f,1.10f)
+        if(keepsake&&(craftZone==HouseZone.LIVING||craftZone==HouseZone.GARDEN&&craft?.stage!=3))
+            prop("island_crystal",if(craftZone==HouseZone.GARDEN)-.22f else -.88f,if(craftZone==HouseZone.GARDEN)8.21f else 8.54f,.73f)
+        if(sandbox==null&&craftZone==HouseZone.CAVE&&!keepsake)prop("cave_token",1.41f,8.42f,.85f)
+        if(craftZone==HouseZone.FOREST&&targets){
+            prop("target",1.03f,7.58f,1.1f,-16f)
+            if(action!=Action.WANDER){
+                val q=(fieldTime*.75f)%1f
+                if(q<.6f)prop("aim_star",room.actor.x+(1.03f-room.actor.x)*(q/.6f),7.28f+(q/.6f)*.27f,.72f)
+            }
+        }
+        if(sandbox==null&&craftZone==HouseZone.FOREST){
+            val carry=craftAction?.carrying==CraftWorld.Material.WOOD
+            val cut=craftAction?.act==CraftWorld.Act.CHOP&&craftAction.elapsed>3100
+            prop(if(carry||cut)"stump" else "sapling",-.9f,7.67f,1.08f)
+        }
+        if(sandbox==null&&craftZone==HouseZone.RIVER) {
+            if(settlement?.surveying!=true&&craftAction?.carrying!=CraftWorld.Material.PLANT)prop("flower",.39f,7.43f,1.45f)
+            prop("flower",.38f,8.63f,1.21f)
+        }
+        if(craftZone!=null && !lockScreen && skyFrame!=null && wetness<.55f) {
+            for (wild in FieldLife.at(craftZone,fieldTime,skyFrame.moon,!butterfly).filter{ sandbox==null||it.species in setOf(FieldLife.Species.BUTTERFLY,FieldLife.Species.FIREFLY) }) {
+                val mesh=craftMeshes.getOrPut(wild.species.name) {
+                    val id=IntArray(1);glGenBuffers(1,id,0)
+                    val g=when(wild.species) {
+                        FieldLife.Species.BIRD->CppLife.bird()
+                        FieldLife.Species.BUTTERFLY->CppLife.butterfly()
+                        FieldLife.Species.FISH->CppLife.fish()
+                        FieldLife.Species.FIREFLY->CppLife.firefly()
+                    }
+                    id[0] to uploadMesh(g,id[0])
+                }
+                Matrix.setIdentityM(m,0)
+                Matrix.translateM(m,0,wild.x*xRange,floor+wild.y*yRange,-wild.d)
+                Matrix.rotateM(m,0,wild.yaw,0f,1f,0f)
+                Matrix.rotateM(m,0,wild.roll,0f,0f,1f)
+                Matrix.scaleM(m,0,xRange*wild.scale*wild.flutter,yRange*wild.scale,wild.scale)
+                drawMesh(mesh.first,mesh.second,identityPalette,0,if(wild.species==FieldLife.Species.FIREFLY)1f else light)
+            }
+        }
+        if(trace!=null){
+            val j=trace.kind.ordinal
+            if(traceVbos[j]==0){
+                val id=IntArray(1);glGenBuffers(1,id,0);traceVbos[j]=id[0]
+                traceVertices[j]=uploadMesh(RoomTraceMeshes.mesh(trace.kind),id[0])
+            }
+            Matrix.setIdentityM(m,0)
+            Matrix.translateM(m,0,trace.x*xRange,floor+.035f*yRange,-trace.d)
+            Matrix.scaleM(m,0,xRange,yRange,1f)
+            drawMesh(traceVbos[j],traceVertices[j],identityPalette,0,light)
+        }
+        if(leaf){
+            if(leafVbo==0){
+                val id=IntArray(1);glGenBuffers(1,id,0);leafVbo=id[0]
+                leafVertices=uploadMesh(RoomMeshes.leafSouvenir(),leafVbo)
+            }
+            Matrix.setIdentityM(m,0)
+            Matrix.translateM(m,0,-.82f*xRange,floor+.04f*yRange,-7.1f)
+            Matrix.scaleM(m,0,xRange,yRange,1f)
+            drawMesh(leafVbo,leafVertices,identityPalette,0,light)
+        }
+        if(butterfly){
+            if(butterflyVbo==0){
+                val id=IntArray(1);glGenBuffers(1,id,0);butterflyVbo=id[0]
+                butterflyVertices=uploadMesh(RoomMeshes.butterfly(),butterflyVbo)
+            }
+            Matrix.setIdentityM(m,0)
+            Matrix.translateM(m,0,(sin(time*.9f)*.90f+.27f)*xRange,
+                floor+(.80f+.13f*sin(time*2.1f))*yRange,-6.7f-cos(time*.75f)*.52f)
+            Matrix.rotateM(m,0,25f*cos(time*27f),0f,0f,1f)
+            drawMesh(butterflyVbo,butterflyVertices,identityPalette,0,light)
+        }
         if(vertices>0){
             actorMatrix.copyInto(m)
             if(lockScreen)lockScissor(w,h)
-            drawMesh(vbo,vertices,palette,settings.style.ordinal,light)
+            drawMesh(vbo,vertices,palette,settings.style.ordinal,light,blink)
             if(lockScreen)glDisable(GL_SCISSOR_TEST)
         }
+        if(vertices>0&&!lockScreen&&sandbox?.active==IslandSandbox.Task.HAUL_LOGS&&sandbox.elapsed>=1800L){
+            val hand=rig?.takeIf{it.hasHands()}?.handPosition(palette)
+            if(hand!=null)Matrix.multiplyMV(handWorld,0,actorMatrix,0,hand,0)
+            drawCraftProp("logs",if(hand!=null)handWorld[0] else actorMatrix[12]+.24f*size,
+                if(hand!=null)handWorld[1]-.06f*size else actorY+.25f*size,
+                if(hand!=null)handWorld[2] else actorMatrix[14]+.20f*size,
+                size*.75f,size*.75f,size*.75f,light,pose.yaw*57.3f,23f)
+        }
+        if(vertices>0&&!lockScreen&&fishingVisual!=null){
+            fun seg(kind:String,a:IslandFishing.Point,b:IslandFishing.Point,width:Float,shade:Float){
+                val dx=b.x-a.x;val dy=b.y-a.y;val dz=b.z-a.z
+                val h=kotlin.math.hypot(dx,dz)
+                val len=kotlin.math.hypot(dy,h)
+                if(len>.0001f)drawCraftProp(kind,a.x,a.y,a.z,width,len,width,shade,
+                    yaw=kotlin.math.atan2(dx,dz)*57.29578f,pitch=kotlin.math.atan2(h,dy)*57.29578f)
+            }
+            val realHand=rig?.takeIf{it.hasHands()}?.handPosition(palette)
+            if(realHand!=null)Matrix.multiplyMV(handWorld,0,actorMatrix,0,realHand,0)
+            val grip=if(realHand!=null)IslandFishing.Point(handWorld[0],handWorld[1],handWorld[2])
+                else IslandFishing.Point(actorMatrix[12]+size*.26f,actorY+size*.49f,actorMatrix[14]+size*.10f)
+            val water=IslandFishing.Point(
+                if(aboard)actorMatrix[12]+.87f*xRange else .94f*xRange,
+                floor+.027f*yRange,-distance+.53f)
+            val hand=grip.copy(x=grip.x+size*.12f,y=grip.y+size*.15f,z=grip.z+.03f)
+            val basket=IslandFishing.Point(actorMatrix[12]-.36f*xRange,
+                floor+(if(aboard).18f else .13f)*yRange,-distance+.37f)
+            val tip=fishingVisual.rodTip(grip,grip.mix(water,.79f).lift(.55f*size))
+            drawCraftProp("catch_basket",basket.x,basket.y-.105f*yRange,basket.z,xRange*.92f,yRange*.92f,.92f,light)
+            if(fishingVisual.phase==IslandFishing.Phase.DONE)
+                drawCraftProp("caught_fish",basket.x,basket.y,basket.z,xRange*.58f,yRange*.58f,.52f,light,22f,16f)
+            if(fishingVisual.showRod){
+                val middle=grip.mix(tip,.54f).lift(.12f*fishingVisual.rodBend*size)
+                seg("rod_section",grip,middle,.024f*size,light)
+                seg("rod_section",middle,tip,.016f*size,light)
+                fishingVisual.lineEnd(water,hand,basket)?.let{end->
+                    var from=tip
+                    for(i in 1..7){
+                        val to=fishingVisual.linePoint(tip,end,i/7f)
+                        seg("fishing_thread",from,to,.009f*size,1f)
+                        from=to
+                    }
+                }
+            }
+            if(fishingVisual.showBobber){
+                val float=fishingVisual.bobber(water)
+                drawCraftProp("bright_float",float.x,float.y,float.z,xRange*.80f,yRange*.80f,.80f,1f)
+            }
+            fishingVisual.fishPosition(water,hand,basket)?.let{fish->
+                drawCraftProp("caught_fish",fish.x,fish.y,fish.z,xRange*.92f,yRange*.92f,.84f,light,55f,
+                    (if(fishingVisual.phase==IslandFishing.Phase.HOLD)14f else 47f)+12f*sin(time*20f))
+            }
+            if(fishingVisual.ripple>.23f)for(i in 0..4){
+                val a=i*1.25663f
+                val rr=.065f+.16f*(1f-fishingVisual.ripple)+.03f*sin(time*12f)
+                drawCraftProp("fishing_splash",water.x+cos(a)*rr,water.y+.055f*sin(i+.9f)*fishingVisual.ripple,
+                    water.z+sin(a)*rr,xRange*.60f,yRange*.70f,.70f,1f,a*57.3f)
+            }
+        }
+        if(vertices>0&&!lockScreen&&room.action!=Action.WANDER){
+            val held=when{
+                sandboxWork&&sandbox?.active==IslandSandbox.Task.CHOP&&rig?.hasHands()==true -> "axe"
+                sandboxWork&&sandbox?.active==IslandSandbox.Task.FORAGE&&sandbox.elapsed>=850 -> sandboxFood(sandbox)
+                sandboxWork&&sandbox?.active==IslandSandbox.Task.EAT -> sandboxFood(sandbox)
+                sandboxWork&&sandbox?.active==IslandSandbox.Task.READ_NEWS -> "drift_letter"
+                sandboxWork&&sandbox?.active==IslandSandbox.Task.FARM -> "water_can"
+                readingDrift -> "drift_letter"
+                food!=null&&food.phase==IslandForage.Stage.GATHER&&food.food==IslandForage.Food.FISH&&food.ms<3300 -> "island_rod"
+                food!=null&&(food.phase!=IslandForage.Stage.GATHER||food.ms>=1600) -> food.food.key
+                founding?.phase==IslandFounding.Phase.CHOP&&habitatKey?.first==HouseZone.FOREST -> "axe"
+                else -> null
+            }
+            if(held!=null){
+                val hand=rig?.takeIf{it.hasHands()}?.handPosition(palette)
+                if(hand!=null)Matrix.multiplyMV(handWorld,0,actorMatrix,0,hand,0)
+                val hx=if(hand!=null)handWorld[0] else actorMatrix[12]+.31f*size
+                val hy=if(hand!=null)handWorld[1]-.04f*size else actorY+.18f*size
+                val hz=if(hand!=null)handWorld[2]+if(held=="axe")0f else .07f*size else actorMatrix[14]+.24f*size
+                val heft=if(held=="island_rod")1.15f else .86f
+                drawCraftProp(held,hx,hy,hz,size*heft,size*heft,size*heft,light,pose.yaw*57.3f,
+                    if(held=="island_rod")-38f+9f*sin(time*2.4f) else 0f,
+                    pitch=if(held=="axe")activity?.chop?.toolTilt?:0f else 0f)
+            }
+        }
+        if(craftAction!=null&&vertices>0&&!lockScreen){
+            val item=when(craftAction.act){
+                CraftWorld.Act.CARRY->when(craftAction.carrying){
+                    CraftWorld.Material.WOOD->"logs"
+                    CraftWorld.Material.STONE->"stone"
+                    CraftWorld.Material.PLANT->"flower"
+                    null->null
+                }
+                CraftWorld.Act.CHOP->"axe".takeIf{room.action!=Action.WANDER&&rig?.hasHands()==true}
+                CraftWorld.Act.DIG->"spade".takeIf{room.action!=Action.WANDER&&rig?.hasHands()==true}
+                else->null
+            }
+            if(item!=null){
+                val hasHands=rig?.hasHands()==true
+                val hand=if(hasHands)rig?.handPosition(palette) else null
+                if(hand!=null)Matrix.multiplyMV(handWorld,0,actorMatrix,0,hand,0)
+                val ground=if(item=="logs").13f else .1f
+                val x=if(hand!=null)handWorld[0] else actorMatrix[12]+.22f*size
+                val y=if(hand!=null)handWorld[1]-.045f*size else floor+ground*yRange
+                val z=if(hand!=null)handWorld[2]+.055f*size else actorMatrix[14]+.21f*size
+                drawCraftProp(item,x,y,z,size*.72f,size*.72f,size*.72f,light,pose.yaw*57.3f,
+                    if(item=="axe"||item=="spade")-31f+52f*sin(time*6.6f) else 0f)
+            }
+        }
+        if(playing?.prop!=null&&vertices>0)
+            drawActivity(playing,palette,pose.yaw,floor,size,light,w,h,lockScreen)
         run {
-            for(item in room.items){
+            val visibleItems=if(founding==null)room.items else room.items.filter{(ballGift&&it.kind==ToyKind.BALL)||it.kind==ToyKind.IMPORTED||it.id>4L}
+            for(item in visibleItems){
                 val k=item.kind.ordinal;val count=toyVertices[k]
                 if(count==0)continue
                 Matrix.setIdentityM(m,0)
@@ -282,6 +936,11 @@ class GpuScene {
                     Matrix.multiplyMV(handWorld,0,actorMatrix,0,hand,0)
                     Matrix.translateM(m,0,handWorld[0],handWorld[1]-s*.45f,handWorld[2]+s*.12f)
                 }else Matrix.translateM(m,0,item.x*xRange,floor+RoomMeshes.rugHeight(activeRoomTheme,item.x,item.d)*yRange+item.elevation*unit,-item.d)
+                if(item.kind==ToyKind.BALL&&item.rollDegrees!=0f){
+                    Matrix.translateM(m,0,0f,s*.5f,0f)
+                    Matrix.rotateM(m,0,item.rollDegrees,item.rollAxisX,0f,item.rollAxisZ)
+                    Matrix.translateM(m,0,0f,-s*.5f,0f)
+                }
                 Matrix.scaleM(m,0,s,s,s)
                 val clipHeld=lockScreen&&room.held==item.id&&vertices>0
                 if(clipHeld)lockScissor(w,h)
@@ -290,6 +949,8 @@ class GpuScene {
             }
         }
         glDisable(GL_DEPTH_TEST)
+        if(!lockScreen&&vertices>0&&reaction!=null&&!rolling&&pose.contact<.05f)
+            drawReaction(reaction,aspect,reclined)
         val faceAction=action==Action.PRESS || action==Action.GLASS_CRASH
         pointIn[0]=room.actor.x*xRange
         pointIn[1]=actorY+(if(faceAction).88f*pose.squash else .66f)*size
@@ -318,10 +979,54 @@ class GpuScene {
             glDrawArrays(GL_TRIANGLE_STRIP,0,4);glDisableVertexAttribArray(attr);glBindBuffer(GL_ARRAY_BUFFER,0);glDisable(GL_BLEND)
             if(lockScreen)glDisable(GL_SCISSOR_TEST)
         }
+        residentHit=null
+        if(!lockScreen&&vertices>0&&!rolling&&!reclined&&pose.contact<.05f){
+            pointIn[0]=0f;pointIn[1]=.56f;pointIn[2]=0f;pointIn[3]=1f
+            Matrix.multiplyMV(handWorld,0,actorMatrix,0,pointIn,0)
+            Matrix.multiplyMV(pointClip,0,vp,0,handWorld,0)
+            val ww=pointClip[3]
+            if(ww>.12f){
+                val x=pointClip[0]/ww;val y=pointClip[1]/ww
+                val ratio=(size*6f/ww).coerceIn(.2f,1.65f)
+                if(abs(x)<1f&&abs(y)<1f)
+                    residentHit=floatArrayOf(.5f+.5f*x,.5f-.5f*y,(.25f*ratio/xRange).coerceIn(.037f,.21f),(.25f*ratio/yRange).coerceIn(.045f,.29f))
+                if(speechCue!=null){
+                    pointIn[1]=.98f
+                    Matrix.multiplyMV(handWorld,0,actorMatrix,0,pointIn,0)
+                    Matrix.multiplyMV(pointClip,0,vp,0,handWorld,0)
+                    val headW=pointClip[3]
+                    if(headW>.12f)bubble.draw(speechCue.text,speechCue.alpha,pointClip[0]/headW,pointClip[1]/headW,aspect)
+                }
+            }
+        }
+        if(!lockScreen&&wetness>.01f&&craftZone?.let(FieldTravel::isOutdoor)==true)drawRain(fieldTime,wetness,aspect)
+    }
+    private fun drawReaction(cue:ReactionCue,aspect:Float,reclined:Boolean){
+        pointIn[0]=0f;pointIn[1]=if(reclined).78f else .88f;pointIn[2]=.08f;pointIn[3]=1f
+        Matrix.multiplyMV(handWorld,0,actorMatrix,0,pointIn,0)
+        Matrix.multiplyMV(pointClip,0,vp,0,handWorld,0)
+        val w=pointClip[3]
+        if(w<=.12f)return
+        val x=pointClip[0]/w;val y=pointClip[1]/w
+        val projected=(6f/w).coerceIn(.5f,2f)
+        val offset=ReactionScreen.place(x,y,(.20f*projected/aspect).coerceAtMost(.48f),
+            (.15f*projected).coerceAtMost(.37f),aspect,cue)?:return
+        val ix=cue.icon.ordinal
+        if(reactionVbos[ix]==0){
+            val id=IntArray(1);glGenBuffers(1,id,0);reactionVbos[ix]=id[0]
+            reactionVertices[ix]=uploadMesh(ReactionMeshes.mesh(cue.icon),id[0])
+        }
+        vp.copyInto(savedReactionVp)
+        Matrix.setIdentityM(vp,0)
+        Matrix.setIdentityM(m,0)
+        Matrix.translateM(m,0,offset.x,offset.y,0f)
+        Matrix.scaleM(m,0,offset.scaleX,offset.scaleY,offset.scaleY)
+        drawMesh(reactionVbos[ix],reactionVertices[ix],identityPalette,3,1f)
+        savedReactionVp.copyInto(vp)
     }
     private fun lockScissor(w:Int,h:Int){
         glEnable(GL_SCISSOR_TEST)
-        glScissor(0,LockScreenFraming.scissorBottom(h),w,LockScreenFraming.scissorHeight(h))
+        glScissor(viewportLeft,viewportBottom+LockScreenFraming.scissorBottom(h),w,LockScreenFraming.scissorHeight(h))
     }
     private fun fitLockScreen(palette:FloatArray){
         Matrix.multiplyMM(boundActorVP,0,vp,0,actorMatrix,0)
@@ -350,7 +1055,144 @@ class GpuScene {
             vp[col+1]=fit.scale*vp[col+1]+fit.ndcY*vp[col+3]
         }
     }
-    private fun drawMesh(id:Int,count:Int,palette:FloatArray,style:Int,light:Float){
+    private fun drawActivity(activity:ActivityPose,palette:FloatArray,yaw:Float,floor:Float,size:Float,light:Float,w:Int,h:Int,lockScreen:Boolean){
+        if(activityVbos[0]==0){
+            glGenBuffers(activityVbos.size,activityVbos,0)
+            activityVertices[0]=uploadMesh(ActivityMeshes.book(),activityVbos[0])
+            activityVertices[1]=uploadMesh(ActivityMeshes.page(),activityVbos[1])
+            activityVertices[2]=uploadMesh(ActivityMeshes.controller(),activityVbos[2])
+        }
+        val book=activity.prop==ActivityKind.READ
+        val hasHands=!activity.handless && rig!=null
+        Matrix.setIdentityM(m,0)
+        if(hasHands){
+            val human=checkNotNull(rig)
+            Matrix.multiplyMV(handWorld,0,actorMatrix,0,human.handPosition(palette),0)
+            Matrix.multiplyMV(leftHandWorld,0,actorMatrix,0,human.handPosition(palette,"left"),0)
+            val x=(handWorld[0]+leftHandWorld[0])*.5f
+            val y=(handWorld[1]+leftHandWorld[1])*.5f
+            val z=(handWorld[2]+leftHandWorld[2])*.5f
+            Matrix.translateM(m,0,x,y+.028f*size,z)
+        }else{
+            val reach=.43f*size
+            Matrix.translateM(m,0,actorMatrix[12]+sin(yaw)*reach,floor+.085f*size,actorMatrix[14]+cos(yaw)*reach)
+        }
+        Matrix.rotateM(m,0,yaw*180f/PI.toFloat(),0f,1f,0f)
+        Matrix.scaleM(m,0,size,size,size)
+        if(lockScreen)lockScissor(w,h)
+        val k=if(book) 0 else 2
+        drawMesh(activityVbos[k],activityVertices[k],identityPalette,0,light)
+        if(book && activity.pageTurn>.01f){
+            Matrix.translateM(m,0,0f,.03f,0f)
+            Matrix.rotateM(m,0,-145f*activity.pageTurn,0f,0f,1f)
+            drawMesh(activityVbos[1],activityVertices[1],identityPalette,0,light)
+        }
+        if(lockScreen)glDisable(GL_SCISSOR_TEST)
+    }
+    private fun drawSky(frame:DaySky.Frame,aspect:Float,look:Float){
+        glDisable(GL_DEPTH_TEST);glDisable(GL_BLEND);glUseProgram(skyProgram)
+        glBindBuffer(GL_ARRAY_BUFFER,bgVbo)
+        glEnableVertexAttribArray(skyLocations[0])
+        glVertexAttribPointer(skyLocations[0],2,GL_FLOAT,false,8,0)
+        fun rgb(location:Int,c:Int)=glUniform3f(location,((c shr 16)and 255)/255f,((c shr 8)and 255)/255f,(c and 255)/255f)
+        rgb(skyLocations[1],frame.top);rgb(skyLocations[2],frame.horizon)
+        glUniform2f(skyLocations[3],frame.x,frame.y)
+        glUniform1f(skyLocations[4],aspect.coerceAtLeast(.1f))
+        glUniform1f(skyLocations[5],frame.moonMix)
+        glUniform1f(skyLocations[6],frame.star)
+        glUniform1f(skyLocations[7],look)
+        glUniform1f(skyLocations[8],frame.bodyVisibility)
+        glDrawArrays(GL_TRIANGLE_STRIP,0,4)
+        glDisableVertexAttribArray(skyLocations[0]);glBindBuffer(GL_ARRAY_BUFFER,0)
+    }
+
+    private fun drawIslandFootprints(marks:List<IslandFootprints.Mark>,center:RoomPoint,floor:Float,
+                                     xRange:Float,yRange:Float,light:Float){
+        if(footprintProgram==0){
+            footprintProgram=program(
+                """attribute vec2 aPos;uniform mat4 uVP;uniform vec3 uOrigin;uniform vec3 uRight;uniform vec3 uFwd;
+                    varying vec2 uv;void main(){uv=aPos;gl_Position=uVP*vec4(uOrigin+uRight*aPos.x+uFwd*aPos.y,1.0);}""",
+                """precision mediump float; varying vec2 uv; uniform vec4 uColor;
+                    void main(){float sole=length((uv-vec2(0.0,0.27))/vec2(0.73,0.63));
+                    float heel=length((uv-vec2(0.0,-0.60))/vec2(0.57,0.36));
+                    float ink=1.0-smoothstep(0.60,0.98,min(sole,heel));
+                    gl_FragColor=vec4(uColor.rgb,uColor.a*ink);}""")
+            footprintLocations=intArrayOf(glGetAttribLocation(footprintProgram,"aPos"),
+                glGetUniformLocation(footprintProgram,"uVP"),glGetUniformLocation(footprintProgram,"uOrigin"),
+                glGetUniformLocation(footprintProgram,"uRight"),glGetUniformLocation(footprintProgram,"uFwd"),
+                glGetUniformLocation(footprintProgram,"uColor"))
+        }
+        val l=footprintLocations
+        glUseProgram(footprintProgram);glBindBuffer(GL_ARRAY_BUFFER,bgVbo)
+        glEnableVertexAttribArray(l[0]);glVertexAttribPointer(l[0],2,GL_FLOAT,false,8,0)
+        glUniformMatrix4fv(l[1],1,false,vp,0)
+        glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);glDepthMask(false)
+        for(mark in marks){
+            val x=mark.x-center.x;val d=mark.d-center.d
+            if(kotlin.math.abs(x)>7f||d !in 2f..18f)continue
+            val rX=cos(mark.yaw)*.061f;val rD=sin(mark.yaw)*.061f
+            val fX=sin(mark.yaw)*.115f;val fD=-cos(mark.yaw)*.115f
+            fun h(dx:Float,dd:Float)=IslandTerrain.worldHeight(mark.x+dx,mark.d+dd)
+            val z=h(0f,0f)+.006f
+            glUniform3f(l[2],x*xRange,floor+z*yRange,-d)
+            glUniform3f(l[3],rX*xRange,(h(rX,rD)-h(-rX,-rD))*.5f*yRange,-rD)
+            glUniform3f(l[4],fX*xRange,(h(fX,fD)-h(-fX,-fD))*.5f*yRange,-fD)
+            val k=.62f+.38f*light
+            glUniform4f(l[5],((mark.color shr 16)and 255)/255f*k,((mark.color shr 8)and 255)/255f*k,
+                (mark.color and 255)/255f*k,mark.alpha)
+            glDrawArrays(GL_TRIANGLE_STRIP,0,4)
+        }
+        glDisableVertexAttribArray(l[0]);glBindBuffer(GL_ARRAY_BUFFER,0)
+        glDepthMask(true);glDisable(GL_BLEND);glUseProgram(modelProgram)
+    }
+
+    private fun drawRain(t:Float,amount:Float,aspect:Float){
+        if(rainProgram==0)rainProgram=program(
+            """attribute vec2 aPos; varying vec2 vUv; void main(){ vUv=(aPos+1.0)*0.5; gl_Position=vec4(aPos,0.,1.); }""",
+            """precision mediump float; varying vec2 vUv;
+            uniform float uTime; uniform float uAmount; uniform float uAspect;
+            float rain(vec2 uv,float offset,float freq){
+                float x=(uv.x*max(uAspect,0.4)+uv.y*(0.075+0.155*uAmount))*freq+offset;
+                float row=floor(x);
+                float life=fract(uv.y*(2.7+offset)+uTime*(1.6+offset)+fract(row*0.61803+offset)*1.89);
+                float tip=smoothstep(.01,.055,life)*(1.0-smoothstep(.10,.23,life));
+                return (1.0-smoothstep(.023,.101,abs(fract(x)-.5)))*tip;
+            }
+            void main(){
+                float d=rain(vUv,.31,150.0)*.46+rain(vUv,1.17,82.0)*.66;
+                gl_FragColor=vec4(.70,.84,.91,min(.41,d*uAmount*.78));
+            }"""
+        )
+        glDisable(GL_DEPTH_TEST);glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA)
+        glUseProgram(rainProgram);glBindBuffer(GL_ARRAY_BUFFER,bgVbo)
+        val a=glGetAttribLocation(rainProgram,"aPos")
+        glEnableVertexAttribArray(a);glVertexAttribPointer(a,2,GL_FLOAT,false,8,0)
+        glUniform1f(glGetUniformLocation(rainProgram,"uTime"),t%297f)
+        glUniform1f(glGetUniformLocation(rainProgram,"uAmount"),amount)
+        glUniform1f(glGetUniformLocation(rainProgram,"uAspect"),aspect)
+        glDrawArrays(GL_TRIANGLE_STRIP,0,4)
+        glDisableVertexAttribArray(a);glBindBuffer(GL_ARRAY_BUFFER,0)
+        glDisable(GL_BLEND)
+    }
+
+    private fun sandboxFood(state:IslandSandbox.State):String = when(IslandSandbox.forageKind(state)){
+        IslandSandbox.ForageKind.BERRY -> "block_berries"
+        IslandSandbox.ForageKind.NUT -> "nuts"
+        IslandSandbox.ForageKind.FRUIT -> "fruit"
+    }
+    private val craftMeshes=mutableMapOf<String,Pair<Int,Int>>()
+    private fun drawCraftProp(kind:String,x:Float,y:Float,z:Float,sx:Float,sy:Float,sz:Float,light:Float,yaw:Float=0f,roll:Float=0f,pitch:Float=0f){
+        val mesh=craftMeshes.getOrPut(kind){val id=IntArray(1);glGenBuffers(1,id,0);id[0] to uploadMesh(IslandCabin.mesh(kind)?:IslandLifeExtras.mesh(kind)?:SandboxAccentProps.mesh(kind)?:IslandWildlife.mesh(kind)?:BlockIslandProps.mesh(kind)?:IslandDelightProps.mesh(kind)?:StarterProps.mesh(kind)?:IslandProps.mesh(kind)?:IslandExtras.mesh(kind)?:RoomMeshes.craft(kind),id[0])}
+        Matrix.setIdentityM(m,0)
+        Matrix.translateM(m,0,x,y,z)
+        Matrix.rotateM(m,0,yaw,0f,1f,0f)
+        Matrix.rotateM(m,0,pitch,1f,0f,0f)
+        Matrix.rotateM(m,0,roll,0f,0f,1f)
+        Matrix.scaleM(m,0,sx,sy,sz)
+        drawMesh(mesh.first,mesh.second,identityPalette,0,light)
+    }
+
+    private fun drawMesh(id:Int,count:Int,palette:FloatArray,style:Int,light:Float,blink:Float=0f){
         if(count<=0)return
         Matrix.multiplyMM(mvp,0,vp,0,m,0)
         glUniformMatrix4fv(glGetUniformLocation(modelProgram,"uMvp"),1,false,mvp,0)
@@ -362,14 +1204,41 @@ class GpuScene {
         val attrs=arrayOf("aPos","aNorm","aColor","aJoint","aWeight","aEmission").map{glGetAttribLocation(modelProgram,it)}
         val offsets=intArrayOf(0,12,24,36,52,68)
         for(i in attrs.indices){glEnableVertexAttribArray(attrs[i]);glVertexAttribPointer(attrs[i],if(i==3||i==4)4 else 3,GL_FLOAT,false,80,offsets[i])}
+        val useBlink=id==vbo && blinkVbo!=0 && blink>0f
+        glUniform1f(blinkUniform,if(!useBlink)0f else if(blinkBinary){if(blink>.5f)1f else 0f} else blink.coerceAtMost(1f))
+        if(useBlink){
+            glBindBuffer(GL_ARRAY_BUFFER,blinkVbo)
+            glEnableVertexAttribArray(blinkPosAttr)
+            glVertexAttribPointer(blinkPosAttr,3,GL_FLOAT,false,if(blinkNormAvailable)24 else 12,0)
+            if(blinkNormAvailable){
+                glEnableVertexAttribArray(blinkNormAttr)
+                glVertexAttribPointer(blinkNormAttr,3,GL_FLOAT,false,24,12)
+            }
+        }
         glDrawArrays(GL_TRIANGLES,0,count)
+        if(useBlink){
+            glDisableVertexAttribArray(blinkPosAttr)
+            if(blinkNormAvailable)glDisableVertexAttribArray(blinkNormAttr)
+        }
         for(id in attrs)glDisableVertexAttribArray(id)
         glBindBuffer(GL_ARRAY_BUFFER,0)
     }
     fun release(){
+        bubble.release()
+        if(rainProgram!=0)glDeleteProgram(rainProgram)
+        craftMeshes.values.forEach{glDeleteBuffers(1,intArrayOf(it.first),0)}
+        craftMeshes.clear()
+        traceVbos.filter{it!=0}.toIntArray().let{if(it.isNotEmpty())glDeleteBuffers(it.size,it,0)}
+        if(blinkVbo!=0)glDeleteBuffers(1,intArrayOf(blinkVbo),0)
+        if(butterflyVbo!=0)glDeleteBuffers(1,intArrayOf(butterflyVbo),0)
+        if(leafVbo!=0)glDeleteBuffers(1,intArrayOf(leafVbo),0)
+        reactionVbos.filter{it!=0}.toIntArray().let{if(it.isNotEmpty())glDeleteBuffers(it.size,it,0)}
         if(vbo!=0)glDeleteBuffers(2,intArrayOf(vbo,bgVbo),0)
         if(roomVbo!=0){glDeleteBuffers(1,intArrayOf(roomVbo),0);glDeleteBuffers(toyVbos.size,toyVbos,0)}
+        if(activityVbos[0]!=0)glDeleteBuffers(activityVbos.size,activityVbos,0)
         if(modelProgram!=0)glDeleteProgram(modelProgram)
         if(contactProgram!=0)glDeleteProgram(contactProgram)
+        if(footprintProgram!=0)glDeleteProgram(footprintProgram)
+        if(skyProgram!=0)glDeleteProgram(skyProgram)
     }
 }

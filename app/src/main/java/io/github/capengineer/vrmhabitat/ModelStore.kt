@@ -9,7 +9,7 @@ import java.io.FileNotFoundException
 enum class BuiltInModel(val asset: String, val japanese: String, val english: String) {
     CAT("cat.vrm", "お月見ねこ", "Moon Mochi Cat"),
     RABBIT("rabbit.vrm", "桃色うさぎ", "Peach Bunny"),
-    SLIME("slime.vrm", "ミントの芽スライム", "Mint Sprout Slime");
+    SLIME("slime.vrm", "空色スライム", "Sky Sprout Slime");
 }
 
 object ModelStore {

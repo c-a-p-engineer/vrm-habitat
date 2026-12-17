@@ -13,7 +13,12 @@ object RoomStore{
     fun writeTheme(c:Context,v:RoomTheme){prefs(c).edit().putString("theme",v.name).apply()}
     @Synchronized fun read(c:Context):List<RoomItem>{
         val raw=prefs(c).getString("items",null)
-        if(raw==null)return listOf(RoomItem(1,ToyKind.BLOCK,-.42f,5.9f),RoomItem(2,ToyKind.BLOCK,-.18f,6.3f),RoomItem(3,ToyKind.BALL,.42f,5.6f),RoomItem(4,ToyKind.PLUSH,.38f,7f))
+        if(raw==null)return listOf(
+            RoomItem(1,ToyKind.STAR,-.57f,5.65f),
+            RoomItem(2,ToyKind.DUCK,-.53f,6.92f),
+            RoomItem(3,ToyKind.BALL,.55f,5.48f),
+            RoomItem(4,ToyKind.PLUSH,.54f,7.17f)
+        )
         return runCatching{
             val arr=JSONArray(raw)
             (0 until minOf(arr.length(),RoomWorld.MAX_ITEMS)).mapNotNull{i->

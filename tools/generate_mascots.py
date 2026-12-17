@@ -91,25 +91,94 @@ class Avatar:
                 idx.extend((a,c,a+n,c,c+n,a+n))
         for q in (points[0],points[-1]):
             self.egg(col,q,(r,r,r),b,n=10,m=6)
-    def face(self,large=False):
-        z=.385 if not large else .435
-        y=.934 if not large else .79
-        x=.169 if not large else .143
-        iris={'cat':'603C69','rabbit':'61527D','slime':'176775'}[self.flavor]
+    def gel(self,col,b='spine'):
+        # A continuous rounded drop: lower rings flatten towards the neutral floor;
+        # the narrower crown leaves a recognizable silhouette even without leaves.
+        profile=((1.034,0),(.998,.113),(.94,.222),(.86,.322),(.758,.414),
+                 (.642,.489),(.506,.532),(.368,.541),(.231,.513),(.126,.443),
+                 (.055,.333),(.014,.218),(0,.095),(0,0))
+        # Refine the drawn silhouette, not just the horizontal circles. Short,
+        # interpolated rings remove the visible shoulder and foot-profile facets.
+        controls=profile
+        dense=[]
+        for i,(y,r) in enumerate(controls[:-1]):
+            y1,r1=controls[i+1]
+            before=controls[max(0,i-1)]
+            after=controls[min(len(controls)-1,i+2)]
+            for q in range(3):
+                t=q/3
+                # Monotonic Y retains a flat base; interpolate radius independently.
+                rr=.5*((2*r)+(-before[1]+r1)*t+(2*before[1]-5*r+4*r1-after[1])*t*t+
+                       (-before[1]+3*r-3*r1+after[1])*t*t*t)
+                dense.append((y+(y1-y)*t,max(0,rr)))
+        profile=[*dense,controls[-1]]
+        n=72
+        ps,ns,js,idx=self.a[(col,0)]
+        k=len(ps)//3
+        def vertex(x,y,z,nx,ny,nz):
+            length=math.hypot(nx,ny,nz)
+            ps.extend((x,y,z));ns.extend((nx/length,ny/length,nz/length))
+            js.extend((self.bones[b],0,0,0))
+        vertex(0,profile[0][0],0,0,1,0)
+        for r,(y,radius) in enumerate(profile[1:-1],1):
+            dy=profile[r-1][0]-profile[r+1][0]
+            dr=profile[r+1][1]-profile[r-1][1]
+            for a in range(n):
+                angle=TAU*a/n
+                x,z=math.cos(angle),math.sin(angle)
+                vertex(radius*x,y,radius*z*.84,dy*x,dr,dy*z/.84)
+        end=len(ps)//3
+        vertex(0,0,0,0,-1,0)
+        for a in range(n):
+            lo=k+1+a; ln=k+1+(a+1)%n
+            idx.extend((k,ln,lo))
+            for r in range(len(profile)-3):
+                u,v=lo+r*n,ln+r*n
+                idx.extend((u,v,u+n,v,v+n,u+n))
+            u,v=end-n+a,end-n+(a+1)%n
+            idx.extend((u,v,end))
+
+    def face(self):
+        if self.flavor=='slime':
+            # All the visible slime details share the body's pivot; no floating eyes
+            # when a host looks, jumps, or adds procedural body squash.
+            b='spine'
+            for s in (-1,1):
+                self.egg('425A82',(s*.159,.636,.380),(.068,.077,.022),b,n=20)
+                self.egg('668EBE',(s*.159,.613,.399),(.044,.033,.008),b,n=18)
+                self.egg('F0FAFF',(s*.159-.018,.662,.401),(.017,.022,.006),b,glow=.04)
+                self.egg('CBECFF',(s*.159+.020,.621,.405),(.008,.009,.004),b,n=12)
+                self.egg('EAB9D3',(s*.253,.544,.397),(.064,.024,.011),b,roll=-s*.14)
+            self.cord('54749B',[(-.060,.545,.442),(-.038,.518,.448),
+                                (0,.509,.451),(.038,.518,.448),(.060,.545,.442)],.010,b)
+            return
+        x,y,z=.163,.946,.383
+        iris='8D619E' if self.flavor=='cat' else 'A76983'
+        eye='513E62' if self.flavor=='cat' else '674A61'
+        blush='F2B8D2' if self.flavor=='cat' else 'F3BCC4'
         for s in (-1,1):
-            self.egg('3B294A',(s*x,y,z),(.069,.088,.038),n=20)
-            self.egg(iris,(s*x,y-.014,z+.031),(.042,.055,.019),n=18)
-            self.egg('FFFFFF',(s*x-.020,y+.029,z+.034),(.023,.026,.012),glow=.14)
-            self.egg('E3F5FF',(s*x+.025,y-.032,z+.043),(.010,.011,.007),n=12,glow=.12)
-            self.egg('FF9EBB',(s*(x+.100),y-.105,z-.048),(.057,.028,.018),n=18)
+            self.egg(eye,(s*x,y,z),(.071,.093,.032),n=22,m=14,roll=s*.080)
+            self.egg(iris,(s*x,y-.020,z+.030),(.052,.056,.010),n=18)
+            self.egg('FFFCFF',(s*x-.017,y+.027,z+.030),(.020,.024,.008),glow=.04)
+            self.egg('EFF4FF',(s*x+.026,y-.028,z+.036),(.009,.011,.005),n=12,glow=.03)
+            self.egg(blush,(s*(x+.114),y-.112,z-.053),(.064,.028,.018),roll=s*.16,n=18)
+            for streak in range(2):
+                self.egg('F4989F',(s*(x+.085+streak*.024),y-.113,z-.030-streak*.012),
+                         (.005,.018,.004),roll=-.31,n=10,m=8)
         if self.flavor=='cat':
-            self.egg('B15D81',(0,y-.105,z+.043),(.037,.024,.021))
-            self.cord('6F4361',[(-.080,y-.133,z+.025),(-.051,y-.151,z+.044),(0,y-.128,z+.050),(.051,y-.151,z+.044),(.080,y-.133,z+.025)],.013)
+            self.egg('AE5C7D',(0,y-.101,z+.039),(.029,.020,.015),n=16)
+            self.cord('704664',[(-.067,y-.122,z+.028),(-.041,y-.139,z+.048),(0,y-.122,z+.053),
+                                (.041,y-.139,z+.048),(.067,y-.122,z+.028)],.009)
             for s in (-1,1):
                 for k in range(2):
-                    self.cord('996D99',[(s*.277,y-.077-.047*k,z-.056),(s*.326,y-.060-.054*k,z-.086),(s*.367,y-.061-.057*k,z-.125)],.010)
+                    self.cord('9F82AA',[(s*.279,y-.079-.048*k,z-.048),(s*.322,y-.062-.056*k,z-.067),
+                                        (s*.362,y-.062-.058*k,z-.114)],.007)
         else:
-            self.cord(iris,[(-.042,y-.112,z+.046),(0,y-.138,z+.061),(.042,y-.112,z+.046)],.014)
+            self.egg('D78196',(0,y-.108,z+.015),(.025,.018,.015),n=16)
+            self.cord('8D5064',[(-.051,y-.134,z+.016),(-.030,y-.146,z+.026),(0,y-.129,z+.036),
+                                (.030,y-.146,z+.026),(.051,y-.134,z+.016)],.008)
+            self.egg('FFF8F2',(0,y-.151,z+.021),(.015,.020,.011),n=14)
+
     def limbs(self,body,paw):
         for s,side in [(-1,'right'),(1,'left')]:
             self.egg(body,(s*.323,.571,.019),(.092,.109,.085),side+'UpperArm',roll=s*.50)
@@ -120,29 +189,32 @@ class Avatar:
             self.egg(paw,(s*.167,.094,.084),(.139,.094,.180),side+'Foot')
     def decorate(self):
         if self.flavor=='cat':
-            plum,lilac,pale='B289D5','CDB3E7','FFF1F5'
+            plum,lilac,pale='C4A5E0','DDD0EE','FFF2F5'
             self.limbs(plum,pale)
             self.egg(plum,(0,.463,0),(.320,.337,.245),'spine')
             self.egg(pale,(0,.454,.151),(.205,.225,.117),'spine')
-            self.egg(lilac,(0,.918,0),(.418,.336,.382))
+            self.egg(lilac,(0,.922,0),(.433,.340,.400),n=28,m=20,taper=.10)
             for s in (-1,1):
                 # Slightly angled, padded cat ears with a rosy inner ear.
-                self.egg(lilac,(s*.285,1.185,-.016),(.147,.206,.123),roll=-s*.35,n=20,taper=.62)
-                self.egg('F6AAC7',(s*.299,1.223,.078),(.088,.128,.056),roll=-s*.35,n=18,taper=.52)
-                self.egg(pale,(s*.085,.803,.356),(.136,.100,.080))
-                self.egg(plum,(s*.087,1.158,.275),(.026,.073,.047),roll=-s*.27)
+                self.egg(lilac,(s*.285,1.185,-.016),(.156,.197,.135),roll=-s*.34,n=22,taper=.51)
+                self.egg('F6AAC7',(s*.299,1.223,.078),(.088,.118,.064),roll=-s*.34,n=18,taper=.46)
+                self.egg(pale,(s*.085,.803,.356),(.140,.098,.072))
+                self.egg(plum,(s*.063,1.165,.290),(.024,.047,.029),roll=-s*.27,n=14)
             self.cord('A172C8',[(.232,.395,-.15),(.408,.42,-.214),(.507,.54,-.212),(.515,.636,-.189),(.467,.702,-.172)],.055,'hips')
             self.egg('FFDF9F',(0,.657,.219),(.079,.068,.041),'chest',glow=.04)
             self.egg('A66B27',(0,.637,.257),(.018,.008,.006),'chest')
         elif self.flavor=='rabbit':
-            peach,pale,apricot='F1BC9E','FFF3E7','FFCCA8'
+            peach,pale='F4CAA9','FFF4EB'
             self.limbs(peach,pale)
             self.egg(peach,(0,.457,0),(.308,.333,.248),'spine')
             self.egg(pale,(0,.441,.165),(.192,.215,.101),'spine')
-            self.egg(pale,(0,.909,0),(.390,.323,.384))
+            self.egg(pale,(0,.918,0),(.411,.330,.401),n=28,m=20,taper=.08)
             for s in (-1,1):
-                self.egg(pale,(s*.210,1.293,-.015),(.116,.362,.113),roll=-s*.20,n=22)
-                self.egg('F6A0AC',(s*.225,1.323,.074),(.067,.276,.041),roll=-s*.20,n=18)
+                angle=.17 if s<0 else -.37
+                length=.348 if s<0 else .305
+                height=1.298 if s<0 else 1.282
+                self.egg(pale,(s*.210,height,-.015),(.119,length,.126),roll=angle,n=24)
+                self.egg('F6A0AC',(s*.222,height+.028,.084),(.073,length*.75,.045),roll=angle,n=18)
             self.egg(pale,(0,.303,-.257),(.125,.122,.126),'hips')
             # A two-tone bow with a rounded knot and two floating ribbon tails.
             self.egg('8EC9B3',(-.087,.670,.235),(.090,.050,.034),'chest',roll=.45)
@@ -151,20 +223,17 @@ class Avatar:
             for s in (-1,1):
                 self.egg('8EC9B3',(s*.047,.611,.229),(.030,.066,.025),'chest',roll=s*.47)
         else:
-            teal,sky,pale='70D5BD','9DEBD1','D6FFF0'
-            # Low raindrop silhouette; paddles and feet still follow the shared humanoid motions.
-            for s,side in [(-1,'right'),(1,'left')]:
-                self.egg(teal,(s*.376,.455,.015),(.137,.103,.100),side+'LowerArm',roll=s*.32)
-                self.egg(pale,(s*.446,.424,.055),(.076,.069,.087),side+'Hand')
-                self.egg(teal,(s*.195,.110,.062),(.161,.110,.170),side+'Foot')
-            self.egg(teal,(0,.344,0),(.463,.313,.378),'spine',n=24,m=16)
-            self.egg(sky,(0,.657,0),(.449,.411,.451),'head',n=28,m=18)
-            self.egg(pale,(0,.383,.299),(.294,.193,.111),'spine',n=20)
-            self.egg(sky,(0,1.066,-.022),(.083,.101,.085))
-            self.egg('63A983',(-.084,1.168,-.010),(.055,.126,.034),roll=.69,n=18)
-            self.egg('84BD7F',(.092,1.160,-.004),(.052,.115,.034),roll=-.65,n=18)
-            self.egg('EEFFF2',(-.227,.947,.294),(.040,.072,.021),roll=-.40,glow=.12,n=18)
-        self.face(self.flavor=='slime')
+            sky_blue='A6E3FC'
+            self.gel(sky_blue)
+            # Glassy patches are modeled as opaque local accents; no alpha sorting
+            # or material extension is needed by the wallpaper's lightweight renderer.
+            self.egg('C5EDFF',(-.255,.787,.267),(.060,.081,.009),'spine',roll=-.46,glow=.025,n=18)
+            self.egg('E7F7FF',(-.268,.807,.270),(.018,.034,.005),'spine',roll=-.46,glow=.035,n=14)
+            self.egg('CFF1FF',(-.343,.690,.264),(.026,.030,.008),'spine',glow=.035,n=14)
+            self.egg('86C5A4',(0,1.035,-.01),(.052,.061,.046),'spine',n=16)
+            self.egg('80C4A0',(-.079,1.091,-.01),(.057,.102,.035),'spine',roll=.78,n=20)
+            self.egg('A9D49D',(.080,1.091,-.002),(.055,.103,.035),'spine',roll=-.78,n=20)
+        self.face()
     def save(self):
         self.decorate()
         root=dict(asset=dict(version='2.0',generator='VRM Habitat original mascots'),scene=0,scenes=[{'nodes':[0,len(self.nodes)]}],
@@ -189,7 +258,7 @@ class Avatar:
         root['skins']=[dict(name='Mascot rig',skeleton=0,joints=list(range(len(self.pivots))),inverseBindMatrices=acc(ib,'f','MAT4',5126,16))]
         for (hexcol,glow),(pos,nor,j,idx) in self.a.items():
             color=rgb(hexcol)
-            mat=dict(name=hexcol,pbrMetallicRoughness=dict(baseColorFactor=[*color,1],metallicFactor=0,roughnessFactor=.83))
+            mat=dict(name=hexcol,pbrMetallicRoughness=dict(baseColorFactor=[*color,1],metallicFactor=0,roughnessFactor=.94))
             if glow:mat['emissiveFactor']=[round(c*glow,5) for c in color]
             matid=len(root['materials']);root['materials'].append(mat)
             root['meshes'][0]['primitives'].append(dict(material=matid,attributes=dict(
@@ -205,5 +274,5 @@ class Avatar:
         print(path.name, len(out), sum(len(v[3])//3 for v in self.a.values()), 'triangles')
 if __name__=='__main__':
     TARGET.mkdir(parents=True,exist_ok=True)
-    for flavor,title in [('cat','Moon Mochi Cat'),('rabbit','Peach Bunny'),('slime','Mint Sprout Slime')]:
+    for flavor,title in [('cat','Moon Mochi Cat'),('rabbit','Peach Bunny'),('slime','Sky Sprout Slime')]:
         Avatar(flavor,title).save()

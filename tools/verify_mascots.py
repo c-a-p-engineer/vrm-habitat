@@ -39,7 +39,7 @@ for path in sorted(BASE.glob("*.vrm")):
         assert all(math.isfinite(x) for x in vals)
         return a,vals
     _,inverse=accessor(skin["inverseBindMatrices"],"MAT4");assert len(inverse)==16*len(joints)
-    tri=0; bone_uses=set()
+    tri=0; bone_uses=set(); xyz=[]
     mesh_node=next(x for x in nodes if "mesh" in x)
     assert mesh_node["skin"]==0
     for p in root["meshes"][mesh_node["mesh"]]["primitives"]:
@@ -54,7 +54,14 @@ for path in sorted(BASE.glob("*.vrm")):
         assert 0<=p["material"]<len(root["materials"])
         tri+=len(ii)//3
         bone_uses.update(jj[::4])
+        xyz.extend(zip(px[0::3],px[1::3],px[2::3]))
     assert 100<tri<20000
-    assert len(bone_uses)>=6
+    assert abs(min(p[1] for p in xyz)) < .005
+    assert max(p[1] for p in xyz) > 1.
+    if path.stem=="slime":
+        assert bone_uses=={bones["spine"]["node"]}, "slime must have no separate limb geometry"
+        assert max(abs(p[0]) for p in xyz if p[1]<.2) > .42, "continuous gel base"
+    else:
+        assert len(bone_uses)>=6
     print(f"{path.name}: {len(raw):,} bytes, {tri:,} triangles, {len(bone_uses)} weighted joints")
 assert [p.name for p in sorted(BASE.glob("*.vrm"))]==["cat.vrm","rabbit.vrm","slime.vrm"]

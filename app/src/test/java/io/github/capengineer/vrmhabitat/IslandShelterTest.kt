@@ -1,0 +1,19 @@
+package io.github.capengineer.vrmhabitat
+import org.junit.Assert.*
+import org.junit.Test
+
+class IslandShelterTest {
+    private val start=IslandSandbox.start(17L)
+    @Test fun forestCanopyOnlyInOrdinaryRain(){
+        assertNull(IslandShelter.choose(IslandWeather.Kind.CLEAR,HouseZone.FOREST,start))
+        assertEquals(IslandShelter.Cover.CANOPY,IslandShelter.choose(IslandWeather.Kind.RAIN,HouseZone.FOREST,start)?.cover)
+        assertNull(IslandShelter.choose(IslandWeather.Kind.RAIN,HouseZone.SEA,start))
+        assertEquals(IslandShelter.Cover.ROCK,IslandShelter.choose(IslandWeather.Kind.STORM,HouseZone.FOREST,start)?.cover)
+    }
+    @Test fun properRoofIsSafeInStormButAnUnfinishedCabinIsNot(){
+        val hut=start.copy(site=IslandSandbox.Site.BEACH,houseStage=3)
+        assertEquals(RoomPoint(IslandSandbox.siteX(hut),IslandCabin.REST_D),IslandShelter.choose(IslandWeather.Kind.STORM,HouseZone.FOREST,hut)?.point)
+        assertEquals(IslandShelter.Cover.ROCK,IslandShelter.choose(IslandWeather.Kind.STORM,HouseZone.FOREST,hut,false)?.cover)
+        assertEquals(IslandShelter.Cover.ROCK,IslandShelter.choose(IslandWeather.Kind.STORM,HouseZone.FOREST,hut.copy(houseStage=2))?.cover)
+    }
+}

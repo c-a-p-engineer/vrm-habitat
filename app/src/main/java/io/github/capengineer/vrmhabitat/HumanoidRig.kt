@@ -24,7 +24,14 @@ class HumanoidRig(private val pivots:FloatArray,private val parents:IntArray){
             )
         }
     }
-    fun palette(time:Float, action:Action,pose:Pose=Pose(0f,0f,0f,1f)):FloatArray{
+    fun palette(time:Float, action:Action,pose:Pose=Pose(0f,0f,0f,1f)):FloatArray =
+        palette(time, action, pose, null)
+    internal fun hasHands():Boolean = listOf("left","right").all { side ->
+        val hand=NAMES.indexOf(side+"Hand")
+        parents[hand]==NAMES.indexOf(side+"LowerArm")
+    }
+    internal fun hasFeet():Boolean=NAMES.indexOf("leftFoot").let{it>=0 && parents[it]==NAMES.indexOf("leftLowerLeg")}
+    internal fun palette(time:Float, action:Action,pose:Pose,activity:ActivityPose?,sleep:SleepPose?=null,seated:Boolean=false):FloatArray{
         done.fill(false);active.fill(false)
         Matrix.setIdentityM(matrices,0);done[0]=true
         val a=Behavior.currentAction(time,action)
@@ -37,14 +44,64 @@ class HumanoidRig(private val pivots:FloatArray,private val parents:IntArray){
             Matrix.setIdentityM(local,0)
             val x=pivots[i*3];val y=pivots[i*3+1];val z=pivots[i*3+2]
             Matrix.translateM(local,0,x,y,z)
-            val r=JointMotion.rotation(NAMES[i],time,a)
+            val playingBall=pose.ballReach>=0f
+            val gait=pose.strideWeight>0.001f&&a!=Action.GLASS_CRASH
+            val activeBlend=if(gait||playingBall||activity!=null)1f else pose.blend
+            val r=if(pose.strideWeight>0.001f && a!=Action.GLASS_CRASH)
+                JointMotion.stride(NAMES[i],pose.stridePhase,pose.strideWeight,pose.groundKneeLift,pose.groundToeLift,pose.groundMud)
+            else if(a in walkingActions||playingBall) floatArrayOf(0f,0f,0f)
+            else JointMotion.rotation(NAMES[i],time,a)
+            val reach=pose.ballReach
+            if(reach>0f)when(NAMES[i]){
+                "chest"->r[0]+=21f*reach
+                "hips"->r[0]+=10f*reach
+                "head"->r[0]-=7f*reach
+                "rightUpperArm"->{r[0]-=48f*reach;r[2]+=19f*reach}
+                "rightLowerArm"->r[0]-=30f*reach
+                "leftUpperArm"->{r[0]-=10f*reach;r[2]-=9f*reach}
+                "leftUpperLeg","rightUpperLeg"->r[0]-=16f*reach
+                "leftLowerLeg","rightLowerLeg"->r[0]+=32f*reach
+            }
+            if(activity!=null && activity.strength>.001f && !gait){
+                val amount=activity.strength
+                val bone=NAMES[i]
+                val right=bone.startsWith("right")
+                val side=if(right) 1f else -1f
+                val isGame=activity.prop==ActivityKind.GAME
+                if(activity.chop!=null){
+                    val c=activity.chop
+                    when(bone){
+                        "rightUpperArm"->{r[0]=c.shoulder;r[2]+=8f}
+                        "rightLowerArm"->{r[0]=c.elbow;r[1]=0f}
+                        "leftUpperArm"->{r[0]=-10f;r[2]-=9f}
+                        "chest"->r[0]=c.torsoPitch
+                    }
+                } else if(activity.prop!=null){
+                    when {
+                        bone.endsWith("UpperArm") -> {r[0]-=(if(isGame) 36f else 44f)*amount;
+                            r[2]+=side*12f*amount}
+                        bone.endsWith("LowerArm") -> {r[0]-=(if(isGame) 39f else 50f)*amount;
+                            if(right)r[0]-=activity.pageTurn*13f+activity.handWave*12f}
+                        bone=="chest" -> r[2]+=activity.rocking
+                    }
+                }else if(right){
+                    if(bone.endsWith("UpperArm")){r[0]-=46f*amount;r[2]+=46f*amount}
+                    if(bone.endsWith("LowerArm")){r[0]-=65f*amount;r[1]+=activity.handWave*22f}
+                }
+            }
+            if(seated&&hasFeet())when(NAMES[i]){
+                "leftUpperLeg","rightUpperLeg"->r[0]-=82f
+                "leftLowerLeg","rightLowerLeg"->r[0]+=88f
+                "leftFoot","rightFoot"->r[0]-=4f
+            }
             val head=if(NAMES[i]=="head")1f else if(NAMES[i]=="neck").25f else 0f
-            Matrix.rotateM(local,0,r[0]*pose.blend+pose.gazePitch*head,1f,0f,0f)
-            Matrix.rotateM(local,0,r[1]*pose.blend+pose.gazeYaw*head,0f,1f,0f)
+            Matrix.rotateM(local,0,r[0]*activeBlend+pose.gazePitch*head+(if(NAMES[i]=="leftFoot"&&hasFeet())sleep?.foot?:0f else 0f),1f,0f,0f)
+            Matrix.rotateM(local,0,r[1]*activeBlend+pose.gazeYaw*head,0f,1f,0f)
             // Rest correction is independent of motion intensity. Reach poses already
             // specify an arm angle from the T-pose; do not add a full drop to them.
             val drop=restArmRoll[i]
-            val armRoll=drop+(drop*(ArmRestPose.correctionWeight(a)-1f)+r[2])*pose.blend
+            val retention=if(playingBall)1f else ArmRestPose.correctionWeight(a)
+            val armRoll=drop+(drop*(retention-1f)+r[2])*activeBlend
             Matrix.rotateM(local,0,armRoll,0f,0f,1f)
             Matrix.translateM(local,0,-x,-y,-z)
             if(parent==i)local.copyInto(matrices,i*16) else Matrix.multiplyMM(matrices,i*16,matrices,parent*16,local,0)
@@ -53,12 +110,13 @@ class HumanoidRig(private val pivots:FloatArray,private val parents:IntArray){
         for(i in 1 until COUNT)solve(i)
         return matrices
     }
-    fun handPosition(palette:FloatArray):FloatArray{
-        val i=NAMES.indexOf("rightHand")
+    fun handPosition(palette:FloatArray, side:String="right"):FloatArray{
+        val i=NAMES.indexOf(side+"Hand")
         val rest=floatArrayOf(pivots[i*3],pivots[i*3+1],pivots[i*3+2],1f)
         return FloatArray(4).also{Matrix.multiplyMV(it,0,palette,i*16,rest,0)}
     }
     companion object{
+        private val walkingActions=setOf(Action.WANDER,Action.EXPLORE,Action.APPROACH,Action.PEEK)
         val NAMES=listOf("_identity","hips","spine","chest","neck","head","leftShoulder","leftUpperArm","leftLowerArm","leftHand","rightShoulder","rightUpperArm","rightLowerArm","rightHand","leftUpperLeg","leftLowerLeg","leftFoot","rightUpperLeg","rightLowerLeg","rightFoot","leftToes","rightToes")
         const val COUNT=22
     }
@@ -88,6 +146,22 @@ internal object ArmRestPose {
 }
 
 object JointMotion{
+    fun stride(bone:String,phase:Float,weight:Float,kneeLift:Float=0f,toeLift:Float=0f,mud:Boolean=false):FloatArray{
+        val offset=if(bone.startsWith("left"))0f else PI.toFloat()
+        val t=phase+offset
+        // Sweep front to back through stance, then lift and swing forward.
+        val contact=cos(t)
+        val swing=max(0f,sin(t)).let{if(mud)it*it else it}
+        val x=when{
+            bone.endsWith("UpperLeg")->21f*contact
+            bone.endsWith("LowerLeg")->(34f+kneeLift)*swing
+            bone.endsWith("Foot")->-(12f+toeLift)*swing
+            bone.endsWith("UpperArm")->-16f*contact
+            bone.endsWith("LowerArm")->6f*swing
+            else->0f
+        }
+        return floatArrayOf(x*weight,if(bone=="chest")3f*sin(phase)*weight else 0f,0f)
+    }
     fun rotation(bone:String,t:Float,a:Action):FloatArray{
         val s=if(bone.startsWith("left"))1f else -1f
         val wave=sin(t*(if (a==Action.GLASS_CRASH) 15f else 5.5f))*s
@@ -145,10 +219,10 @@ object JointMotion{
             Action.LOOK -> if(bone=="head")z=8f*sin(t*1.8f)
             Action.SPIN -> if(bone.endsWith("UpperArm"))z=s*28f
             Action.SLEEP -> when{
-                bone.endsWith("UpperLeg")->x=-25f
-                bone.endsWith("LowerLeg")->x=40f
-                bone=="head"->x=16f
-                bone.endsWith("UpperArm")->x=-12f
+                bone=="head"->x=13f
+                bone=="neck"->x=5f
+                bone=="chest"->x=3f
+                bone.endsWith("UpperArm")->x=-5f
             }
             else -> when{
                 bone=="head"->z=3f*sin(t*1.3f)

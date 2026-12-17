@@ -4,6 +4,15 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class OrientationTumbleTest {
+    @Test fun lockedTiltDoesNotSlideOrHop(){
+        val tumble=OrientationTumble()
+        tumble.physical(1,100L,true)
+        val pose=tumble.at(510L,subtle=true)
+        assertEquals(0.16f,pose.radians,0.001f)
+        assertEquals(0f,pose.slide,0f)
+        assertEquals(0f,pose.hop,0f)
+    }
+
     @Test fun rotatesOnceInEachDirectionAndSettles() {
         val a=OrientationTumble()
         a.observe(0,0,true)

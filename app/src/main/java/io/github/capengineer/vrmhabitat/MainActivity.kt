@@ -6,13 +6,16 @@ import android.app.WallpaperManager
 import android.content.ComponentName
 import android.content.Intent
 import android.content.res.ColorStateList
+import android.content.res.Configuration
+import android.hardware.display.DisplayManager
 import java.util.Locale
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.view.Gravity
 import android.view.View
-import android.view.MotionEvent
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.widget.*
@@ -29,12 +32,32 @@ class MainActivity : Activity() {
     private lateinit var section:LinearLayout
     private lateinit var tabs:List<Button>
     private var activeTab=0
-    private var action=Action.AUTO
+    private var previewOrientation=PreviewOrientation.AUTO
+    private var resizePreview:(()->Unit)?=null
+    private var previewView:SurfaceView?=null
+    private var previewReady=false
+    private var active=false
+    private var rotationAtCreation:Int?=null
+    private var lastInThisOrientation:Int?=null
+    private val displays by lazy { getSystemService(DisplayManager::class.java) }
+    private val motion by lazy { VisibleMotionSensor(applicationContext,render::physicalTurn,{ _:Boolean->render.shakeSurprise() }) }
+    private val rotationListener=object:DisplayManager.DisplayListener{
+        override fun onDisplayAdded(id:Int){}
+        override fun onDisplayRemoved(id:Int){}
+        override fun onDisplayChanged(id:Int){if(id==previewView?.display?.displayId)readRotation()}
+    }
+    private fun readRotation(){
+        previewView?.display?.rotation?.let{rotation->
+            val initial=rotationAtCreation ?: rotation.also{rotationAtCreation=it}
+            // When the orientation is changing, save the old Activity's parity.
+            // A display callback can otherwise report the new angle before onSaveInstanceState.
+            if(initial%2==rotation%2)lastInThisOrientation=rotation
+            render.rotation(rotation,active)
+        }
+    }
+    private fun updateMotion(){motion.update(false,DeviceMotionSettings.load(this))}
     private var busy=false
     private var hasModel=false
-    private var roomItems=emptyList<RoomItem>()
-    private var importedProp:Geometry?=null
-    private var selectedToy:Long?=null
     private val ink=0xffeef2ff.toInt()
     private val muted=0xffabb8d0.toInt()
     private val base=0xff101827.toInt()
@@ -72,71 +95,91 @@ class MainActivity : Activity() {
     }
     override fun onCreate(savedInstanceState:Bundle?){
         super.onCreate(savedInstanceState)
+        val savedPreview=savedInstanceState?.getString("preview_orientation")
+        previewOrientation=PreviewOrientation.entries.firstOrNull{it.name==savedPreview} ?: PreviewOrientation.AUTO
         window.statusBarColor=base;window.navigationBarColor=base
         @Suppress("DEPRECATION")
         window.decorView.systemUiVisibility=0
         scene=SceneStore.read(this)
-        roomItems=RoomStore.read(this)
         render=RenderLoop(applicationContext){msg->runOnUiThread{if(!isDestroyed&&::status.isInitialized)status.text=words("描画エラー：","Rendering error: ")+msg.take(160)}}
-        render.roomTheme(RoomStore.theme(this))
+        savedInstanceState?.getInt("preview_rotation",-1)?.let{if(it>=0)render.rotation(it,false)}
         val shell=column().apply{setBackgroundColor(base)}
         shell.setOnApplyWindowInsetsListener{v,insets->
             @Suppress("DEPRECATION")
             v.setPadding(insets.systemWindowInsetLeft,insets.systemWindowInsetTop,insets.systemWindowInsetRight,insets.systemWindowInsetBottom)
             insets
         }
-        val pinned=resources.configuration.screenHeightDp>=700 && resources.configuration.fontScale<=1.25f
         val content=column().apply{setPadding(dp(18),dp(10),dp(18),dp(10))}
-        if(pinned)shell.addView(content,LinearLayout.LayoutParams(-1,0,1f))
-        else {
-            val scroll=ScrollView(this).apply{isFillViewport=true;clipToPadding=false}
-            scroll.addView(content);shell.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
-        }
+        val scroll=ScrollView(this).apply{isFillViewport=true;clipToPadding=false}
+        scroll.addView(content);shell.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
         val header=line()
         val title=column();label(title,"VRM HABITAT",22f,ink,true);label(title,words("小さな住人、あなただけの世界","A little world of your own"),12f,muted)
         header.addView(title,LinearLayout.LayoutParams(0,-2,1f))
-        header.addView(txt("0.6.0",12f,muted).apply{gravity=Gravity.CENTER;background=rounded(panel,10);setPadding(dp(10),dp(8),dp(10),dp(8))})
+        header.addView(txt("PREVIEW 13",12f,muted).apply{gravity=Gravity.CENTER;background=rounded(panel,10);setPadding(dp(10),dp(8),dp(10),dp(8))})
         content.addView(header);gap(content,16)
         val card=column().apply{background=rounded(panel,18);setPadding(dp(10),dp(10),dp(10),dp(10))}
         val top=line();top.addView(txt(words("ライブプレビュー","LIVE PREVIEW"),12f,accent,true),LinearLayout.LayoutParams(0,-2,1f))
-        val react=control(words("タッチ反応","React")){render.tap()};top.addView(react,LinearLayout.LayoutParams(dp(110),dp(48)))
+        top.addView(txt(words("表示のみ","VIEW ONLY"),11f,muted,true))
         card.addView(top);gap(card,8)
-        val preview=object:SurfaceView(this){
-            override fun onTouchEvent(e:MotionEvent):Boolean{
-                when(e.actionMasked){
-                    MotionEvent.ACTION_DOWN,MotionEvent.ACTION_MOVE->render.point(e.x,e.y)
-                    MotionEvent.ACTION_UP->{render.tap(e.x,e.y);performClick()}
-                }
-                return true
-            }
-            override fun performClick():Boolean{super.performClick();return true}
-        }.apply{contentDescription=words("キャラクタープレビュー。タップで反応します","Character preview. Tap to react.")}
+        val preview=SurfaceView(this).apply{contentDescription=words("壁紙の見た目を確認するプレビュー","Preview of wallpaper appearance")}
+        previewView=preview
         preview.holder.addCallback(object:SurfaceHolder.Callback{
             override fun surfaceCreated(h:SurfaceHolder){}
-            override fun surfaceChanged(h:SurfaceHolder,f:Int,w:Int,he:Int){render.surface(h.surface,w,he)}
-            override fun surfaceDestroyed(h:SurfaceHolder){render.detach()}
+            override fun surfaceChanged(h:SurfaceHolder,f:Int,w:Int,he:Int){
+                previewReady=h.surface.isValid&&w>1&&he>1
+                if(previewReady){readRotation();render.surface(h.surface,w,he)}
+                updateMotion()
+            }
+            override fun surfaceDestroyed(h:SurfaceHolder){previewReady=false;updateMotion();render.detach()}
         })
-        val previewHeight=if(pinned)(resources.configuration.screenHeightDp*.30f).toInt().coerceIn(200,300) else 240
-        // The wallpaper is normally portrait; a wide preview would hide framing problems.
-        val metrics=resources.displayMetrics
-        val previewRatio=(minOf(metrics.widthPixels,metrics.heightPixels).toFloat()/maxOf(metrics.widthPixels,metrics.heightPixels)).coerceIn(.38f,.75f)
+        val previewHeight=(resources.configuration.screenHeightDp*.32f).toInt().coerceIn(145,240)
+        val heightPx=dp(previewHeight)
         val previewSlot=FrameLayout(this).apply{setBackgroundColor(base)}
-        previewSlot.addView(preview,FrameLayout.LayoutParams((dp(previewHeight)*previewRatio).toInt(),-1,Gravity.CENTER))
+        previewSlot.addView(preview,FrameLayout.LayoutParams(1,-1,Gravity.CENTER))
+        // Use measured content width, not the physical display width. This also works
+        // for split screen and a manual landscape preview in a portrait Activity.
+        resizePreview={
+            if(previewSlot.width>0){
+                val metrics=resources.displayMetrics
+                val landscape=resources.configuration.orientation==Configuration.ORIENTATION_LANDSCAPE
+                val size=PreviewFraming.size(previewOrientation,metrics.widthPixels,metrics.heightPixels,
+                    previewSlot.width,heightPx,landscape)
+                val layout=preview.layoutParams as FrameLayout.LayoutParams
+                if(layout.width!=size.width||layout.height!=size.height){
+                    layout.width=size.width;layout.height=size.height;preview.layoutParams=layout
+                }
+            }
+        }
+        previewSlot.addOnLayoutChangeListener{_,left,_,right,_,oldLeft,_,oldRight,_->
+            if(right-left!=oldRight-oldLeft)resizePreview?.invoke()
+        }
         card.addView(previewSlot,LinearLayout.LayoutParams(-1,dp(previewHeight)))
         gap(card,10)
         status=label(card,words("お部屋の住人を読み込み中…","Loading your room companion…"),13f,muted).apply{accessibilityLiveRegion=View.ACCESSIBILITY_LIVE_REGION_POLITE}
         progress=ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal).apply{max=100;progressTintList=ColorStateList.valueOf(accent);visibility=View.GONE;card.addView(this)}
         gap(card,8);choose=addButton(card,words("住人を選ぶ","Choose a companion")){showModelPicker()}
         content.addView(card);gap(content,18)
-        val tabRow=line();val names=if(jp())listOf("行動","カメラ","サイズ","質感","道具") else listOf("Actions","Camera","Size","Style","Toys")
-        tabs=names.mapIndexed{i,n->control(n,i==0){switchTab(i)}.also{tabRow.addView(it,LinearLayout.LayoutParams(0,dp(48),1f).apply{marginEnd=if(i==names.lastIndex)0 else dp(6)})}}
+        val tabRow=column()
+        val names=listOf(words("◉ 行動・睡眠","◉ Activity & sleep"),words("◈ カメラ","◈ Camera"),
+            words("▣ 見た目","▣ Appearance"),words("✦ 描画","✦ Rendering"),
+            words("⌂ 島の記録","⌂ Island journal"),words("▤ 会話","▤ Conversation"))
+        val buttons=mutableListOf<Button>()
+        val tabColumns=if(resources.configuration.fontScale>1.18f || resources.configuration.screenWidthDp<350)2 else 3
+        for(startIndex in names.indices step tabColumns){
+            val row=line();tabRow.addView(row)
+            for(i in startIndex until minOf(startIndex+tabColumns,names.size)){
+                val b=control(names[i],i==0){switchTab(i)}
+                b.contentDescription=names[i].substringAfter(" ")
+                b.textSize=13f
+                row.addView(b,LinearLayout.LayoutParams(0,-2,1f).apply{marginEnd=dp(4);bottomMargin=dp(5)})
+                buttons.add(b)
+            }
+        }
+        tabs=buttons
         content.addView(tabRow);gap(content,10)
         section=column().apply{background=rounded(panel,18);setPadding(dp(14),dp(14),dp(14),dp(14))}
-        if(pinned){
-            val settingsScroll=ScrollView(this).apply{isFillViewport=true;addView(section)}
-            content.addView(settingsScroll,LinearLayout.LayoutParams(-1,0,1f))
-        }else content.addView(section)
-        switchTab(0)
+        content.addView(section)
+        switchTab(savedInstanceState?.getInt("settings_tab",0)?.coerceIn(0,tabs.lastIndex)?:0)
         val footer=column().apply{setPadding(dp(18),dp(10),dp(18),dp(12));setBackgroundColor(base)}
         apply=addButton(footer,words("壁紙に設定  →","Set live wallpaper  →"),true){
             try{startActivity(Intent(WallpaperManager.ACTION_CHANGE_LIVE_WALLPAPER).putExtra(WallpaperManager.EXTRA_LIVE_WALLPAPER_COMPONENT,ComponentName(this,HabitatWallpaper::class.java)))}
@@ -144,24 +187,58 @@ class MainActivity : Activity() {
         }.apply{isEnabled=false;alpha=.45f}
         shell.addView(footer);setContentView(shell)
         worker.execute{
-            val g=ModelStore.load(applicationContext);val prop=RoomStore.loadProp(applicationContext)
-            runOnUiThread{if(!isDestroyed){if(g!=null&&!busy)show(g);importedProp=prop;render.room(roomItems,prop);if(activeTab==4)switchTab(4)}}
+            val g=ModelStore.load(applicationContext)
+            runOnUiThread{if(!isDestroyed && g!=null && !busy)show(g)}
         }
     }
+    private val settingsColors=intArrayOf(0xffffbb79.toInt(),0xff9dccff.toInt(),0xffcee0ef.toInt(),
+        0xffefdca4.toInt(),0xffa9e5bf.toInt(),0xffd5b7ff.toInt())
+    private fun tabStyle(b:Button,i:Int,selected:Boolean){
+        val hue=settingsColors[i]
+        b.background=rounded(if(selected)hue else secondary,13,if(selected)0 else hue)
+        b.setTextColor(if(selected)base else hue)
+        b.isSelected=selected
+    }
+    private fun option(parent:LinearLayout,title:String,enabled:Boolean,set:(Boolean)->Unit){
+        parent.addView(Switch(this).apply{text=title;setTextColor(ink);textSize=15f;minHeight=dp(52);isChecked=enabled
+            setOnCheckedChangeListener{_,v->set(v)}
+        },LinearLayout.LayoutParams(-1,-2))
+    }
     private fun switchTab(i:Int){
-        activeTab=i;tabs.forEachIndexed{k,b->styleButton(b,k==i)};section.removeAllViews()
+        activeTab=i;tabs.forEachIndexed{k,b->tabStyle(b,k,k==i)};section.removeAllViews()
+        label(section,words("ホーム壁紙の設定","HOME WALLPAPER SETTINGS"),11f,settingsColors[i],true);gap(section,5)
         when(i){
             0->{
-                label(section,words("住人と遊ぶ","Play with your character"),17f,ink,true);gap(section,5)
-                label(section,words("プレビューで動きを試す。壁紙は自動で行動します。","Try a move in preview. Wallpaper plays automatically."),13f,muted);gap(section,12)
-                chips(section,if(jp())listOf("自動","待機","散歩","ジャンプ","回転","ダンス","睡眠","伸び","喜ぶ","奥へ探索","接近","かくれんぼ","脱出","ノック","顔をぺたん","こちらを見る","道具で遊ぶ","突進・ヒビ") else listOf("Auto","Idle","Walk","Jump","Spin","Dance","Sleep","Stretch","Cheer","Explore","Approach","Peek","Escape","Knock","Face press","Look","Play","Dash & crack"),action.ordinal,3){action=Action.entries[it];render.action(action)}
+                label(section,words("行動・睡眠","Activity & sleep"),19f,ink,true);gap(section,5)
+                label(section,words("住人に触れる操作はホーム壁紙で。上のプレビューは確認専用です。",
+                    "Interact with your resident on the home wallpaper. The preview above is for viewing only."),13f,muted)
+                gap(section,8)
+                option(section,words("住人をタップすると反応","React to home-screen taps"),scene.homeTouch){v->update(scene.copy(homeTouch=v))}
+                option(section,words("💤・寝返り・小さな寝ぼけ動作","Sleep marks and gentle sleepy motion"),scene.sleepDetails){v->update(scene.copy(sleepDetails=v))}
+                gap(section,8)
+                label(section,words("住人の性格","Resident personality"),14f,ink,true)
+                chips(section,if(jp())listOf("ふつう","外遊び好き","のんびり屋","好奇心旺盛")else listOf("Balanced","Outdoorsy","Relaxed","Curious"),scene.personality.ordinal,2){update(scene.copy(personality=ResidentPersonality.entries[it]));switchTab(0)}
+                gap(section,8);motionControls()
             }
             1->{
                 label(section,words("カメラの構図","Camera framing"),17f,ink,true);gap(section,5)
+                label(section,words("住人の移動と作業に合わせて回り込みます。下の調整で構図の中心を変えられます。","The camera moves with the resident. Adjust its starting framing below."),12f,muted)
+                label(section,words("プレビューの向き","Preview orientation"),14f,ink,true)
+                chips(section,if(jp())listOf("端末に合わせる","縦枠","横枠") else listOf("Follow device","Portrait","Landscape"),previewOrientation.ordinal,3){index->
+                    previewOrientation=PreviewOrientation.entries[index]
+                    resizePreview?.invoke()
+                }
+                label(section,words("縦枠・横枠はこのプレビューだけ。ホームとロック画面の向きはAndroidとホームアプリの設定に従います。",
+                    "Portrait and Landscape change this preview only. The home and lock screens follow Android and launcher settings."),12f,muted)
+                gap(section,10)
                 label(section,words("指紋マークを避けるには「指紋を避ける」か、上下・左右を調整。壁紙にも反映します。","Use Fingerprint clearance or adjust the frame to leave space for the lock-screen fingerprint icon. Wallpaper uses the same settings."),13f,muted);gap(section,10)
                 chips(section,if(jp())listOf("正面","上に寄せる","斜め左","斜め右","指紋を避ける")else listOf("Front","Lifted","Left","Right","Fingerprint clearance"),(CameraFraming.presets+CameraFraming.lockScreenSafe).indexOf(scene.camera),2){
+                    render.manualCamera()
                     update(scene.copy(camera=(CameraFraming.presets+CameraFraming.lockScreenSafe)[it]));switchTab(1)
                 }
+
+                label(section,words("作業中は手元へ、眠ると顔が見える側へ。ロック画面では動かしません。",
+                    "Frames work and sleep differently. Does not move on the lock screen."),12f,muted);gap(section,10)
                 val pct={v:Int->"%+d%%".format(Locale.ROOT,v)}
                 val deg={v:Int->"%+d°".format(Locale.ROOT,v)}
                 slider(words("構図・左右","Frame horizontally"),-25,25,(scene.camera.panX*100).toInt(),pct){v->update(scene.copy(camera=scene.camera.copy(panX=v/100f)))}
@@ -169,8 +246,17 @@ class MainActivity : Activity() {
                 slider(words("カメラの向き","Camera yaw"),-18,18,scene.camera.yaw.toInt(),deg){v->update(scene.copy(camera=scene.camera.copy(yaw=v.toFloat())))}
                 slider(words("カメラの傾き","Camera pitch"),-9,12,scene.camera.pitch.toInt(),deg){v->update(scene.copy(camera=scene.camera.copy(pitch=v.toFloat())))}
                 slider(words("カメラのズーム","Camera zoom"),80,120,(scene.camera.zoom*100).toInt(),{v->String.format(Locale.ROOT,"%.2f×",v/100f)}){v->update(scene.copy(camera=scene.camera.copy(zoom=v/100f)))}
-                section.addView(Switch(this).apply{text=words("時間に合わせて明るさを変える","Follow local time");setTextColor(ink);textSize=14f;minHeight=dp(48);isChecked=scene.timeSync;setOnCheckedChangeListener{_,v->update(scene.copy(timeSync=v))}})
-                label(section,words("可愛い3Dの部屋のみ。背景画像は使いません。","One cute 3D room; no background images."),12f,muted)
+                gap(section,10)
+                label(section,words("壁紙の1日の速さ","Wallpaper day speed"),14f,ink,true)
+                chips(section,if(jp())listOf("リアルタイム","2倍速")else listOf("Real time","2× Daylight"),HabitatClock.normalRates.indexOf(scene.clockRate),2){i->
+                    val now=System.currentTimeMillis()
+                    val rate=HabitatClock.normalRates[i]
+                    if(rate!=scene.clockRate){
+                        val origin=HabitatClock(scene.clockAnchor.takeIf{it>0}?:now,scene.clockRate,origin=scene.clockOrigin).at(now).minute
+                        update(scene.copy(clockRate=rate,clockAnchor=now,clockOrigin=origin,timeSync=true));switchTab(1)
+                    }
+                }
+                label(section,words("2倍速は昼夜の見た目だけ。行動・空腹・建築の時間は変わりません。","Only daylight is sped up. Actions, hunger and construction are unchanged."),12f,muted)
             }
             2->{
                 label(section,words("サイズと位置","Size and position"),17f,ink,true);gap(section,5)
@@ -181,46 +267,47 @@ class MainActivity : Activity() {
                 label(section,words("左右は住人の位置、上下は足を床に置いたまま構図を調整します。","Horizontal moves the character; vertical adjusts the frame without lifting it off the floor."),12f,muted);gap(section,8)
                 addButton(section,words("標準サイズ・位置に戻す","Reset size and position")){update(scene.copy(modelScale=1f,modelX=0f,modelY=0f));switchTab(2)}
             }
-            4->toyPanel()
+            4->worldPanel()
+            5->{
+                label(section,words("住人のひとこと","Resident speech"),19f,ink,true)
+                label(section,words("ホーム壁紙の吹き出し。ロック画面とプレビューには出ません。","Speech bubbles appear on the home wallpaper only."),13f,muted);gap(section,8)
+                option(section,words("住人のひとことを表示","Show resident speech bubbles"),scene.homeSpeech){v->update(scene.copy(homeSpeech=v))}
+                label(section,words("浜辺の漂流瓶には、島の暮らしにまつわる便りが入っています。","Beach bottles contain notes about island life."),12f,muted)
+            }
             else->{
-                label(section,words("キャラクターの質感","Character finish"),17f,ink,true);gap(section,10)
+                label(section,words("世界の画風","World style"),17f,ink,true);gap(section,10)
+                chips(section,if(jp())listOf("標準","フィギュア","粘土","切り絵","セルアニメ")else listOf("Original","Figure","Clay","Paper","Cel"),scene.worldLook.ordinal,2){i->
+                    update(scene.copy(worldLook=WorldLook.entries[i]));switchTab(3)
+                }
+                option(section,words("省電力中だけ夕暮れにする","Dusk while Battery Saver is on"),scene.powerDusk){v->update(scene.copy(powerDusk=v))}
+                label(section,words("キャラ、風景、空や小物にまとめて反映。VRM本体は変更しません。","Styles the resident, scenery, sky and props without altering the VRM."),12f,muted);gap(section,12)
+                label(section,words("標準のキャラ質感","Character finish"),17f,ink,true);gap(section,10)
                 chips(section,if(jp())listOf("アニメ調","マット","光沢","フラット") else listOf("Toon","Matte","Gloss","Flat"),scene.style.ordinal,2){update(scene.copy(style=MaterialStyle.entries[it]))}
                 label(section,words("明るい補助光と滑らかな陰影。VRMのテクスチャは未対応です。","Soft fill light and smooth normals. VRM textures are not supported yet."),12f,muted)
                 gap(section,12);label(section,words("読み込み上限：64 MiB／25万三角形／25万頂点","Import limits: 64 MiB / 250k triangles / 250k vertices"),12f,muted)
             }
         }
     }
-    private fun toyName(k:ToyKind)=when(k){ToyKind.BLOCK->words("積み木","Block");ToyKind.BALL->words("ボール","Ball");ToyKind.PLUSH->words("ぬいぐるみ","Plush");ToyKind.IMPORTED->words("読み込んだ道具","Imported prop");ToyKind.CUPCAKE->words("カップケーキ","Cupcake");ToyKind.DUCK->words("アヒル","Duck");ToyKind.STAR->words("星のクッション","Star cushion");ToyKind.GIFT->words("プレゼント箱","Gift box")}
-    private fun saveToys(items:List<RoomItem>){roomItems=items;RoomStore.write(this,items);render.room(items,importedProp)}
-    private fun addToy(k:ToyKind){
-        if(roomItems.size>=RoomWorld.MAX_ITEMS){status.text=words("道具は最大8個です","Up to eight toys");return}
-        val id=(roomItems.maxOfOrNull{it.id}?:0L)+1L
-        val i=roomItems.size;val v=RoomItem(id,k,-.55f+(i%4)*.36f,5.2f+(i/4)*1.2f)
-        selectedToy=id;saveToys(roomItems+v);switchTab(4)
-    }
-    private fun toyPanel(){
-        label(section,words("3Dの部屋","3D room"),17f,ink,true)
-        val themes=RoomTheme.entries
-        chips(section,listOf(words("ローズ寝室","Rose bedroom"),words("ミント喫茶室","Mint tearoom"),words("月夜の読書室","Moon library")),RoomStore.theme(this).ordinal,2){val v=themes[it];RoomStore.writeTheme(this,v);render.roomTheme(v);switchTab(4)}
-        gap(section,8)
-        label(section,words("おもちゃ箱","Toy box"),17f,ink,true)
-        label(section,words("3Dの部屋で遊べます。配置は最大8個、壁紙にも保存されます。","Play in the 3D room. Up to eight toys; layout also saved for wallpaper."),12f,muted);gap(section,8)
-        addButton(section,words("3Dの部屋で遊ぶ","Play in 3D room"),true){action=Action.AUTO;render.action(action);render.play()}
-        gap(section,6)
-        val builtIns=ToyKind.entries.filter{it!=ToyKind.IMPORTED}
-        chips(section,builtIns.map(::toyName),-1,2){addToy(builtIns[it])}
-        addButton(section,words("＋ GLB道具を読み込む","＋ Import GLB prop")){pick("*/*",PICK_PROP)}
-        if(importedProp!=null&&roomItems.none{it.kind==ToyKind.IMPORTED})addButton(section,words("保存した道具を置く","Place saved prop")){addToy(ToyKind.IMPORTED)}
-        gap(section,8);label(section,words("配置済みの道具","Placed toys"),14f,ink,true)
-        val selected=roomItems.firstOrNull{it.id==selectedToy}?:roomItems.firstOrNull()
-        if(selected!=null){
-            selectedToy=selected.id
-            chips(section,roomItems.map{toyName(it.kind)+" #"+it.id},roomItems.indexOf(selected),2){selectedToy=roomItems[it].id;switchTab(4)}
-            slider(words("左右","Horizontal"),-65,65,(selected.x*100).toInt(),{v->"$v%"}){v->saveToys(roomItems.map{if(it.id==selected.id)it.copy(x=v/100f)else it})}
-            slider(words("奥行き","Depth"),45,74,(selected.d*10).toInt(),{v->String.format(Locale.ROOT,"%.1f",v/10f)}){v->saveToys(roomItems.map{if(it.id==selected.id)it.copy(d=v/10f)else it})}
-            addButton(section,words("選択した道具を片付ける","Remove selected toy")){saveToys(roomItems.filter{it.id!=selected.id});selectedToy=null;switchTab(4)}
+    private fun motionControls(){
+        val supported=motion.supported
+        val settings=DeviceMotionSettings.load(this)
+        for(tilt in listOf(true,false)){
+            section.addView(Switch(this).apply{
+                text=if(tilt)words("横に傾けると転がる","Roll when device tilts")
+                    else words("振ると住人が反応する（ホームのみ）","React to shakes (home screen only)")
+                setTextColor(ink);textSize=14f;minHeight=dp(48)
+                isChecked=if(tilt)settings.tilt else settings.shake
+                isEnabled=supported
+                setOnCheckedChangeListener{_,value->
+                    val old=DeviceMotionSettings.load(this@MainActivity)
+                    (if(tilt)old.copy(tilt=value)else old.copy(shake=value)).save(this@MainActivity)
+                    updateMotion()
+                }
+            })
         }
-        label(section,words("GLB 2.0・8 MiB／2万三角形まで。色・形状のみ。新規読込は保存道具を置き換えます。","GLB 2.0, 8 MiB / 20k triangles. Geometry and colors only. Import replaces saved prop."),12f,muted)
+        if(!supported)label(section,words("この端末には加速度センサーがありません。","This device has no accelerometer."),12f,muted)
+        else label(section,words("センサーは表示中だけ使用します。壁紙の縦横はホームアプリやAndroidが決めます。縦固定でも、設定をオンにするとキャラが傾きに反応します。","Sensors only run while visible. The launcher and Android control wallpaper orientation. With the setting enabled, the companion can react to tilts even in portrait."),12f,muted)
+        gap(section,8)
     }
     private fun slider(name:String,min:Int,max:Int,value:Int,format:(Int)->String,change:(Int)->Unit){
         val row=line()
@@ -291,25 +378,190 @@ class MainActivity : Activity() {
     override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?){
         @Suppress("DEPRECATION")
         super.onActivityResult(requestCode,resultCode,data)
-        if(resultCode!=RESULT_OK||requestCode !in listOf(PICK_MODEL,PICK_PROP))return
+        if(resultCode!=RESULT_OK||requestCode!=PICK_MODEL)return
         val uri=data?.data?:return
-        setBusy(true);progress.progress=0;progress.isIndeterminate=requestCode!=PICK_MODEL
+        setBusy(true);progress.progress=0;progress.isIndeterminate=false
         status.text=words("読み込み中…","Reading…")
         worker.execute{
-            if(requestCode==PICK_MODEL){
-                val result=runCatching{ModelStore.select(applicationContext,uri){n->runOnUiThread{if(!isDestroyed){progress.isIndeterminate=n>100;progress.progress=n.coerceAtMost(100);status.text=if(n>100)words("3D形状を解析中…","Parsing 3D geometry…") else words("読み込み中 ","Reading ")+n+"%"}}}}
-                runOnUiThread{if(!isDestroyed&&!isFinishing){result.fold({show(it)},{status.text=words("読み込み失敗：","Import failed: ")+(it.message?.take(160)?:words("未対応または破損","Unsupported or malformed"))});setBusy(false)}}
-            }else{
-                val result=runCatching{RoomStore.importProp(applicationContext,uri)}
-                runOnUiThread{if(!isDestroyed&&!isFinishing){result.fold({g->
-                    importedProp=g;if(roomItems.none{it.kind==ToyKind.IMPORTED}&&roomItems.size<RoomWorld.MAX_ITEMS)addToy(ToyKind.IMPORTED)else render.room(roomItems,g)
-                    status.text=words("道具を保存しました","Prop saved");switchTab(4)
-                },{status.text=words("道具読み込み失敗：","Prop import failed: ")+(it.message?.take(160)?:"")});setBusy(false)}}
-            }
+            val result=runCatching{ModelStore.select(applicationContext,uri){n->runOnUiThread{if(!isDestroyed){progress.isIndeterminate=n>100;progress.progress=n.coerceAtMost(100);status.text=if(n>100)words("3D形状を解析中…","Parsing 3D geometry…") else words("読み込み中 ","Reading ")+n+"%"}}}}
+            runOnUiThread{if(!isDestroyed&&!isFinishing){result.fold({show(it)},{status.text=words("読み込み失敗：","Import failed: ")+(it.message?.take(160)?:words("未対応または破損","Unsupported or malformed"))});setBusy(false)}}
         }
     }
-    override fun onResume(){super.onResume();if(::render.isInitialized)render.visible(true)}
-    override fun onPause(){if(::render.isInitialized)render.visible(false);super.onPause()}
-    override fun onDestroy(){worker.shutdownNow();if(::render.isInitialized)render.close();super.onDestroy()}
-    companion object{private const val PICK_MODEL=42;private const val PICK_PROP=44}
+    override fun onResume(){
+        super.onResume();active=true
+        displays?.registerDisplayListener(rotationListener,Handler(Looper.getMainLooper()))
+        if(::render.isInitialized){render.visible(true);readRotation();updateMotion()}
+        if(::section.isInitialized&&activeTab==4)switchTab(4)
+    }
+    override fun onPause(){
+        active=false;displays?.unregisterDisplayListener(rotationListener)
+        if(::render.isInitialized){updateMotion();render.visible(false)}
+        super.onPause()
+    }
+    override fun onSaveInstanceState(outState:Bundle){
+        super.onSaveInstanceState(outState)
+        outState.putInt("settings_tab",activeTab)
+        outState.putString("preview_orientation",previewOrientation.name)
+        lastInThisOrientation?.let{outState.putInt("preview_rotation",it)}
+    }
+    override fun onDestroy(){labDialog?.dismiss();worker.shutdownNow();if(::render.isInitialized)render.close();super.onDestroy()}
+    companion object{private const val PICK_MODEL=42}
+    private fun zoneLabel(zone:HouseZone)=when(zone.name){
+        "GARDEN"->words("庭","Garden");"FOREST"->words("森","Forest");"RIVER"->words("川","River")
+        "SEA"->words("浜","Beach");"MOUNTAIN"->words("山","Mountain");"CAVE"->words("洞窟","Cave")
+        "BEDROOM"->words("寝室","Bedroom");"KITCHEN"->words("台所","Kitchen");else->words("小屋","Home")
+    }
+    private fun taskLabel(task:IslandSandbox.Task):String = when(task.name){
+        "BRANCH"->words("枝を集める","Gather branches");"STONE"->words("石を拾う","Gather stones")
+        "FORAGE"->words("食べものを探す","Forage");"MAKE_AXE"->words("斧を作る","Make an axe")
+        "CHOP"->words("木を切る","Chop wood");"SURVEY"->words("小屋の場所を探す","Look for a home site")
+        "FOUNDATION"->words("小屋の土台を作る","Build the foundation");"WALLS"->words("壁を立てる","Build the walls")
+        "ROOF"->words("屋根をかける","Build the roof");"BRIDGE_DECK"->words("橋の板を渡す","Build the bridge deck")
+        "BRIDGE_RAILS"->words("橋に手すりをつける","Add bridge railings");"TOY"->words("おもちゃを作る","Make a toy")
+        "EAT"->words("ごはんを食べる","Eat");"FISH"->words("魚を釣る","Fish")
+        "READ_NEWS"->words("漂流瓶を読む","Read a bottle note");"REST"->words("ひと休みする","Rest")
+        "CROSS"->words("橋を渡る","Cross the bridge");"LOOK_BIRDS"->words("鳥を眺める","Watch birds")
+        "FARM"->words("畑で野菜を育てる","Tend the crops");"FEED_COW"->words("牛を見に行く","Visit the cow")
+        "FIBER"->words("結び材を探す","Gather fibers");"LEAF_SHELTER"->words("葉っぱの雨よけを作る","Build a leaf shelter")
+        "HUT_UPGRADE"->words("小屋を増築する","Extend the cabin");"PLANT"->words("苗を植える","Plant a sapling")
+        "CLEAR_LAND"->words("土地をならす","Clear a plot");"CAVE_DIG"->words("洞窟を掘り広げる","Open a cave section")
+        "BUILD_DOCK"->words("桟橋を作る","Build a dock");"BUILD_BOAT"->words("舟を作る","Build a boat")
+        "BOAT_FISH"->words("舟に乗って釣る","Fish offshore");"DRIFTWOOD"->words("流木を拾う","Collect driftwood")
+        "PEBBLES"->words("小石を拾う","Collect pebbles");"FIRST_FIRE"->words("火を起こす","Light the first fire")
+        "MAKE_KNIFE"->words("石の刃を作る","Make a stone blade");"COOK_FISH"->words("魚を焼く","Cook a fish")
+        else->words("島を見て回る","Explore the island")
+    }
+    private var labDialog:AlertDialog?=null
+    private fun openIslandLab(){
+        val lab=IslandDebugLab(0x6ab17a7L)
+        var speed=1
+        val status=TextView(this).apply{setPadding(16,12,16,12);textSize=15f}
+        val body=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(24,10,24,0)}
+        val scroller=ScrollView(this).apply{addView(body)}
+        val ticker=Handler(Looper.getMainLooper())
+        fun describe(extra:String=""){
+            val clock=String.format(Locale.ROOT,"%02d:%02d",lab.minute/60,lab.minute%60)
+            val s=lab.state
+            status.text=words("テスト島","Test island")+"  ·  "+speed+"×\n"+
+                words("日目 ","Day ")+lab.day+"  "+clock+"\n"+
+                words("現在：","Now: ")+(s.active?.let(::taskLabel)?:words("次の行動を選ぶ","Choosing the next action"))+"\n"+
+                words("前回：","Last: ")+(s.journal.lastOrNull()?.task?.let(::taskLabel)?:"—")+"\n"+
+                words("小屋 ","House ")+s.houseStage+"/3 · "+words("橋 ","Bridge ")+s.bridgeStage+"/2 · "+words("丸太 ","Logs ")+s.logs+
+                if(extra.isEmpty())"" else "\n"+extra
+        }
+        body.addView(TextView(this).apply{text=words("隔離シミュレーション。進行はここだけで、地形や住民の映像は変えません。","Isolated simulation. It does not change the wallpaper or the rendered resident.")})
+        body.addView(status)
+        fun button(title:String,fn:()->Unit){body.addView(Button(this).apply{text=title;setOnClickListener{fn()}})}
+        for(r in listOf(1,10,60))button(if(r==1)words("等速","Normal speed") else words("${r}倍速","${r}× speed")){speed=r;describe()}
+        button(words("次の行動完了まで","Finish next action")){lab.next();describe()}
+        button(words("翌朝の時計へ","Set clock to next morning")){lab.tomorrow();describe()}
+        button(words("行動を選んで早送り","Jump to an action")){
+            val tasks=listOf("LEAF_SHELTER","FIRST_FIRE","CAVE_DIG","BUILD_BOAT").mapNotNull{key->IslandSandbox.Task.entries.firstOrNull{it.name==key}}
+            AlertDialog.Builder(this).setItems(tasks.map(::taskLabel).toTypedArray()){_,i->
+                val found=lab.next(tasks[i].name)
+                describe(if(found)""else words("試行範囲では見つかりませんでした。","Action did not occur within the simulation budget."))
+            }.show()
+        }
+        val dialog=AlertDialog.Builder(this).setTitle(words("開発用・テスト島","Development test island")).setView(scroller)
+            .setNegativeButton(words("閉じる","Close"),null).create()
+        labDialog=dialog
+        val pulse=object:Runnable{override fun run(){if(dialog.isShowing){if(active){lab.tick(250,speed);describe()};ticker.postDelayed(this,250)}}}
+        dialog.setOnDismissListener{ticker.removeCallbacksAndMessages(null);if(labDialog===dialog)labDialog=null}
+        dialog.show();describe();ticker.postDelayed(pulse,250)
+    }
+    private var fullJournal=false
+    private fun worldPanel(){
+        val world=WorldStore(this)
+        val s=world.sandbox()
+        label(section,words("島の暮らし","Island life"),19f,ink,true)
+        label(section,words("住人が自分で採集し、住む場所や次の作業を決めます。","Your resident gathers supplies and chooses where to live and what to do."),13f,muted)
+        gap(section,8)
+        val now=s.active?.let(::taskLabel)?:words("次の行動を考え中","Choosing what to do next")
+        label(section,words("いま：","Now: ")+now,16f,accent,true)
+        val observation=IslandSurface.observed(s)
+        val mapState=observation?:IslandSurface.map(s,null)
+        val mapHint=txt("",12f,muted)
+        val map=IslandMap(this,words("ja","en")=="ja"){zone->
+            mapHint.text=zoneLabel(zone)
+        }
+        map.update(mapState)
+        section.addView(map,LinearLayout.LayoutParams(-1,-2))
+        mapHint.text=(if(observation!=null)words("住民の最新位置：","Last seen resident location: ")else words("最終記録地点：","Last recorded location: "))+
+            (mapState.current?.let(::zoneLabel)?:words("未記録","Not recorded"))+" ・ "+
+            (mapState.destination?.let{words("目的地：","Destination: ")+zoneLabel(it)}?:words("目的地なし","No destination"))
+        section.addView(mapHint)
+        label(section,words("浅瀬：渡航可。橋とは別の道です。","Ford: a separate crossing from the bridge.")+
+            (if(s.bridgeBuilt&&!s.bridgeReady)words(" 橋は修理待ち。"," Bridge closed for repair.")else ""),12f,muted)
+        val dwelling=when{
+            s.upgraded->words("増築した小屋","Extended cabin")
+            s.houseStage==3->words("小屋","Cabin")
+            s.houseStage>=2->words("木のあばら家","Wood shack")
+            s.houseStage==1->words("土台","Foundation")
+            s.shelter->words("葉っぱの雨よけ","Leaf shelter")
+            else->words("住まいなし","No shelter")
+        }
+        label(section,dwelling+"  ·  "+words("橋 ","Bridge ")+s.bridgeStage+"/2",14f,ink,true)
+        val satiety=world.provisions().satiety
+        label(section,words("満腹度：","Fullness: ")+satiety+"/100",13f,muted)
+        s.active?.let { task ->
+            if(s.elapsed>0L)label(section,words("作業中：","Working: ")+"${(s.elapsed*100L/task.ms).coerceIn(1,99)}%",13f,muted)
+        }
+        val site=s.site?.let{zoneLabel(it.zone)}?:words("まだ決めていません","Not chosen yet")
+        label(section,words("小屋の場所：","Home site: ")+site,13f,muted)
+        label(section,words("備蓄","Provisions"),16f,ink,true)
+        label(section,words("食料：食べられる分 ","Food: ready portions ")+s.food+words(" ・生魚 "," / raw fish ")+s.rawFish,13f,muted)
+        label(section,words("建材：枝 ","Materials: branches ")+s.branch+words(" ・石 "," / stone ")+s.stone+
+            words(" ・丸太 "," / logs ")+s.logs+words(" ・板材 "," / planks ")+s.planks+words(" ・粘土 "," / clay ")+s.clay,13f,muted)
+        label(section,words("飼料：青草 ","Feed: grass ")+s.grass+words(" ・干し草 "," / hay ")+s.hay,13f,muted)
+        val plots=s.cultivation.plots.count{it.stage(s.islandMillis)!=IslandCultivation.Stage.WILD}
+        val ripe=s.cultivation.plots.count{it.stage(s.islandMillis)==IslandCultivation.Stage.RIPE}
+        label(section,words("畑：","Plots: ")+plots+words(" 区画 ・収穫できる畝 "," tilled / ready ")+ripe,13f,muted)
+        label(section,words("斧：","Axe: ")+(if(s.axe)words("あり","Ready")else words("まだ","Not yet"))+
+            words("  ·  火：","  ·  Fire: ")+(if(s.hearth)words("あり","Ready")else words("まだ","Not yet"))+
+            words("  ·  刃物：","  ·  Blade: ")+(if(s.knife)words("あり","Ready")else words("まだ","Not yet")),13f,muted)
+        label(section,words("洞窟 ","Cave ")+s.caveStage+"  ·  "+words("舟：","Boat: ")+(if(s.boat)words("あり","Ready")else words("まだ","Not yet")),13f,muted)
+        if(s.axe||s.bridgeBuilt||s.houseStage>=3){
+            val roof=100-s.wear.roof*100/IslandDurability.ROOF_WEAR_MAX
+            val bridge=100-s.wear.bridge*100/IslandDurability.BRIDGE_WEAR_MAX
+            val axe=100-s.wear.axe*100/IslandDurability.AXE_HITS_MAX
+            label(section,words("耐久：","Condition: ")+
+                listOfNotNull(if(s.houseStage>=3)words("屋根 ","Roof ")+roof+"%" else null,
+                    if(s.bridgeBuilt)words("橋 ","Bridge ")+bridge+"%" else null,
+                    if(s.axe)words("斧 ","Axe ")+axe+"%" else null).joinToString("  ·  "),13f,muted)
+        }
+        val badges=IslandBadges.earned(this,s)
+        if(badges.isNotEmpty()){
+            label(section,words("島のバッジ","Island badges"),16f,ink,true)
+            for(badge in badges)label(section,"◆ "+words(badge.first,badge.second),13f,muted)
+        }
+        gap(section,8)
+        label(section,words("最近のできごと","Recent moments"),16f,ink,true)
+        if(s.journal.isEmpty())label(section,words("まだ記録はありません。ホーム壁紙で住人の暮らしが進むと、ここに残ります。",
+            "Nothing logged yet. Moments appear here as your resident lives on the home wallpaper."),13f,muted)
+        else for(e in s.journal.takeLast(if(fullJournal)50 else 5).asReversed()){
+            val minute=e.minute.coerceIn(0,1439)
+            val time=String.format(Locale.ROOT,"%02d:%02d",minute/60,minute%60)
+            val stamp=runCatching{java.time.LocalDate.ofEpochDay(e.day.toLong()).toString()}.getOrDefault("—")+" "+time
+            label(section,stamp+"  ·  "+zoneLabel(e.zone),12f,muted)
+            label(section,taskLabel(e.task),14f,ink,true)
+            gap(section,5)
+        }
+        if(s.journal.size>5)addButton(section,if(fullJournal)words("直近5件だけ表示","Show latest five") else words("全件を見る（最大50件）","Show all (up to 50)")){fullJournal=!fullJournal;switchTab(4)}
+        addButton(section,words("島の記録を更新","Refresh island journal")){switchTab(4)}
+        gap(section,10)
+        label(section,words("島への差し入れ","Island care packages"),16f,ink,true)
+        val gifts=IslandGiftStore(this)
+        val giftState=gifts.read()
+        label(section,words("島のお礼："+giftState.points+" pt","Island thanks: "+giftState.points+" pt"),15f,ink,true)
+        label(section,words("ホーム壁紙の表示30秒で1点、累計5分でもう1点。差し入れは壁紙を表示したときに備蓄に入り、いっぱいなら空くまで待ちます。","Earn points from visible home wallpaper. Packages arrive when the wallpaper is running and wait for storage space."),12f,muted)
+        for((gift,title) in listOf(IslandGifts.Gift.FRUIT_PACK to words("果物を差し入れる（1点）","Send fruit (1 point)"),IslandGifts.Gift.MATERIAL_PACK to words("枝と石を差し入れる（2点）","Send branches and stones (2 points)"))){
+            if(gift !in giftState.gifts)addButton(section,title){if(gifts.redeem(gift))switchTab(4)}.isEnabled=giftState.points>=gift.cost
+            else label(section,title+words(" ・手配済み"," / arranged"),12f,muted)
+        }
+        gap(section,8)
+        addButton(section,words("島の暮らしを見本で見る","Watch the island life demo")){render.showSandboxDemo()}
+        label(section,words("見本を見ても、住人の記録は変わりません。","Watching the demo does not change the island record."),12f,muted)
+        addButton(section,words("開発用・テスト島","Development test island")){openIslandLab()}
+        gap(section,15)
+    }
 }

@@ -9,6 +9,8 @@ class HabitatDirector(seed:Long=0L){
     private val random=Random(seed)
     private val choices=listOf(Action.IDLE,Action.WANDER,Action.EXPLORE,Action.EXPLORE,Action.APPROACH,
         Action.PEEK,Action.KNOCK,Action.PRESS,Action.ESCAPE,Action.DANCE,Action.JUMP,Action.SLEEP,Action.STRETCH,Action.CHEER,Action.SPIN)
+    private val quietChoices=listOf(Action.IDLE,Action.WANDER,Action.LOOK,Action.SLEEP)
+    private var wasQuiet=false
     private var chosen=Action.IDLE
     private var forced=Action.AUTO
     private var elapsed=0f
@@ -55,13 +57,15 @@ class HabitatDirector(seed:Long=0L){
             else->5f+random.nextFloat()*3f
         }
     }
-    fun advance(seconds:Float):HabitatFrame{
+    fun advance(seconds:Float,quiet:Boolean=false):HabitatFrame{
+        if(quiet&&!wasQuiet&&forced==Action.AUTO)start(Action.IDLE)
+        wasQuiet=quiet
         val dt=ModelLayout.safe(seconds,0f,.25f,0f)
         elapsed+=dt;attention=(attention-dt).coerceAtLeast(0f);touchAge+=dt
         if(elapsed>=duration){
             val next=if(forced==Action.GLASS_CRASH){forced=Action.AUTO;Action.IDLE}
                 else if(forced!=Action.AUTO)forced else if(pendingLook){pendingLook=false;Action.LOOK}
-                else choices.filter{it!=chosen}.let{it[random.nextInt(it.size)]}
+                else (if(quiet)quietChoices else choices).filter{it!=chosen}.let{it[random.nextInt(it.size)]}
             start(next)
         }
         val q=elapsed/duration

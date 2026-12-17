@@ -2,6 +2,7 @@ plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
 }
+val habitatPreview = providers.gradleProperty("habitatPreview").orNull == "true"
 android {
     namespace = "io.github.capengineer.vrmhabitat"
     compileSdk = 35
@@ -9,8 +10,16 @@ android {
         applicationId = "io.github.capengineer.vrmhabitat"
         minSdk = 26
         targetSdk = 35
-        versionCode = 10
-        versionName = "0.9.0"
+        manifestPlaceholders["habitatLabel"] = "@string/app_name"
+        versionCode = 30
+        versionName = "0.26.1"
+    }
+    buildTypes.named("debug") {
+        if (habitatPreview) {
+            applicationIdSuffix = ".preview18"
+            versionNameSuffix = "-preview"
+            manifestPlaceholders["habitatLabel"] = "VRM Habitat Preview 18"
+        }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

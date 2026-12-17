@@ -1,0 +1,57 @@
+package io.github.capengineer.vrmhabitat
+
+/** Wall-only, short action cues. Journal text and spoken monologues use separate paths. */
+internal class IslandActionEmoji {
+    enum class Mode { OFF, SLEEP, DETOUR, SHELTER, SUCCESS, RETURN, WORK, TRAVEL }
+    private var lastTask: IslandSandbox.Task? = null
+    private var lastMode = Mode.OFF
+    private var lastSince = 0L
+
+    fun sample(now: Long, task: IslandSandbox.Task?, mode: Mode): SpeechCue? {
+        val identity = if (mode == Mode.WORK || mode == Mode.TRAVEL) task else null
+        if (lastMode != mode || lastTask != identity || now < lastSince) {
+            lastMode = mode
+            lastTask = identity
+            lastSince = now
+        }
+        val label = icon(mode, identity) ?: return null
+        val age = now - lastSince
+        if (age >= SHOW_MS) return null
+        return SpeechCue(label, (.94f * minOf(1f, (SHOW_MS - age) / 320f)).coerceIn(0f, .94f))
+    }
+
+    companion object {
+        const val SHOW_MS = 1650L
+
+        fun icon(mode: Mode, task: IslandSandbox.Task?): String? = when(mode) {
+            Mode.OFF -> null
+            Mode.SLEEP -> "💤"
+            Mode.DETOUR -> "🌉👣"
+            Mode.SHELTER -> "☔"
+            Mode.SUCCESS -> "✨"
+            Mode.RETURN -> "🚣"
+            Mode.TRAVEL -> "👣"
+            Mode.WORK -> when (task?.name) {
+                "CHOP", "MAKE_AXE", "MEND_AXE" -> "🌳🪓"
+                "BRANCH", "HAUL_LOGS", "SAW_PLANKS", "CUT_STAKES", "DRIFTWOOD" -> "🪵"
+                "FISH", "BOAT_FISH" -> "🎣"
+                "EAT" -> "🍽️"
+                "FIRST_FIRE", "BUILD_HEARTH", "BUILD_STOVE", "COOK_FISH" -> "🔥"
+                "FEED_COW" -> "🐄🌿"
+                "GATHER_GRASS", "DRY_HAY", "GATHER_LEAVES", "DRY_LEAVES", "FIBER" -> "🌿"
+                "PLANT", "FARM", "FORAGE" -> "🌱"
+                "FOUNDATION", "WALLS", "ROOF", "FRAME_HUT", "HUT_UPGRADE", "LEAF_SHELTER", "BUILD_LEAN_TO",
+                "REPAIR_HUT" -> "🏠🔨"
+                "CROSS", "REPAIR_BRIDGE", "BRIDGE_DECK", "BRIDGE_RAILS", "DETOUR" -> "🌉"
+                "CAVE_DIG", "STONE", "PEBBLES", "SPLIT_STONE", "GATHER_CLAY" -> "⛏️"
+                "BUILD_DOCK", "BUILD_BOAT" -> "🚣"
+                "LOOK_BIRDS" -> "🐦"
+                "TOY" -> "🎈"
+                "CLEAR_LAND", "MAKE_KNIFE" -> "🛠️"
+                "SURVEY" -> "🧭"
+                null, "READ_NEWS", "REST", "WANDER" -> null
+                else -> "🔨"
+            }
+        }
+    }
+}
