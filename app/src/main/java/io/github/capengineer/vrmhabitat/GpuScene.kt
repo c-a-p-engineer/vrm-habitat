@@ -10,6 +10,7 @@ import kotlin.math.*
 /** GLES2 flat geometry renderer. Mesh buffers are uploaded only on model changes. */
 class GpuScene {
     private val islandSightline=IslandSightline()
+    private val islandActorFollow=IslandActorFollow()
     private var modelProgram=0
     private var blinkVbo=0
     private var blinkNormAvailable=false
@@ -455,6 +456,17 @@ class GpuScene {
                 Matrix.multiplyMM(vp,0,p,0,view,0)
             }
         }else islandSightline.reset()
+        // Applying this in view space follows the resident beyond manual pan limits, in either direction.
+        if(sandbox!=null&&landscapeCenter!=null&&!lockScreen&&!high&&!reclined&&bedside<.01f){
+            pointIn[0]=room.actor.x*xRange;pointIn[1]=actorY+.48f*size
+            pointIn[2]=-distance;pointIn[3]=1f
+            Matrix.multiplyMV(pointClip,0,vp,0,pointIn,0)
+            val lateral=islandActorFollow.advance(fieldTime,pointClip[0],pointClip[3],p[0])
+            if(kotlin.math.abs(lateral)>.0001f){
+                view[12]+=lateral
+                Matrix.multiplyMM(vp,0,p,0,view,0)
+            }
+        }else islandActorFollow.reset()
         // Push in on the face during contact while keeping it above the lower-center UI.
         val isPress=action==Action.PRESS && pose.contact>.01f
         val portrait=if(lockScreen||isPress)0f else autoFraming.faceMix

@@ -185,7 +185,7 @@ internal object IslandSandbox {
             Task.GATHER_GRASS,Task.DRY_HAY->Spot(HouseZone.GARDEN,RoomPoint(-.83f,6.92f))
             Task.FISH->Spot(HouseZone.RIVER,RoomPoint(-.20f,7.28f))
             Task.BRIDGE_DECK,Task.BRIDGE_RAILS,Task.REPAIR_BRIDGE->Spot(HouseZone.RIVER,RoomPoint(-.15f,7.90f))
-            Task.CROSS->Spot(HouseZone.RIVER,RoomPoint(2.39f,7.90f))
+            Task.CROSS->Spot(HouseZone.RIVER,IslandNavigation.FAR_BANK_LOOKOUT)
             Task.SURVEY,Task.FOUNDATION,Task.WALLS,Task.ROOF,Task.LEAF_SHELTER,Task.HUT_UPGRADE,Task.CLEAR_LAND,Task.BUILD_LEAN_TO,Task.FRAME_HUT,Task.DRY_LEAVES->Spot(site.zone,RoomPoint(siteX(s),8.45f))
             Task.MAKE_AXE,Task.MEND_AXE,Task.TOY->Spot(HouseZone.GARDEN,RoomPoint(.53f,7.45f))
             Task.REPAIR_HUT->Spot(site.zone,RoomPoint(siteX(s),8.45f))

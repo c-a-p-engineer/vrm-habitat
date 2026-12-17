@@ -70,4 +70,25 @@ class IslandNavigationTest {
         fail("journey never arrived")
     }
 
+    @Test fun farBankExcursionUsesBridgeInBothDirectionsAndFordWhenDamaged() {
+        val open=IslandNavigation.Terrain(blank.copy(bridgeStage=2))
+        val closed=IslandNavigation.Terrain(blank)
+        fun at(x:Float,d:Float)=IslandNavigation.world(HouseZone.RIVER,RoomPoint(x,d))
+        val home=at(-.30f,7.40f)
+        val lookout=IslandNavigation.FAR_BANK_LOOKOUT
+        assertTrue(lookout.d>IslandNavigation.BRIDGE_D+3f)
+        val far=at(lookout.x,lookout.d)
+        val bridge=listOf(at(-.15f,IslandNavigation.BRIDGE_D),at(2.39f,IslandNavigation.BRIDGE_D))
+        val ford=listOf(at(.44f,IslandNavigation.FORD_D),at(2.19f,IslandNavigation.FORD_D))
+        fun has(route:List<RoomPoint>,segment:List<RoomPoint>)=route.zipWithNext().any{a->listOf(a.first,a.second)==segment}
+        val out=open.route(home,far)
+        assertTrue(out.all{open.safe(it)})
+        assertTrue(has(out,bridge))
+        val back=open.route(far,home)
+        assertTrue(back.zipWithNext().all{(a,b)->open.clear(a,b)})
+        assertTrue(has(back,bridge.reversed()))
+        val damaged=closed.route(far,home)
+        assertTrue(damaged.zipWithNext().all{(a,b)->closed.clear(a,b)})
+        assertTrue(has(damaged,ford.reversed()))
+    }
 }

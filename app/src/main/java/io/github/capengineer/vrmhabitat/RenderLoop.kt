@@ -589,7 +589,7 @@ class RenderLoop(private val context:Context,private val lockScreenActive:()->Bo
             IslandSandbox.Task.SAW_PLANKS,IslandSandbox.Task.CUT_STAKES,IslandSandbox.Task.BUILD_LEAN_TO,
             IslandSandbox.Task.FRAME_HUT,IslandSandbox.Task.DRY_LEAVES,IslandSandbox.Task.SPLIT_STONE,IslandSandbox.Task.BUILD_HEARTH,IslandSandbox.Task.BUILD_STOVE,IslandSandbox.Task.DRY_HAY->
                 WorldAct.motion(CraftWorld.start(CraftWorld.Mode.EMPTY).copy(act=CraftWorld.Act.BUILD,elapsed=spent),geometry?.rig!=null)
-            IslandSandbox.Task.SURVEY,IslandSandbox.Task.LOOK_BIRDS->{
+            IslandSandbox.Task.SURVEY,IslandSandbox.Task.LOOK_BIRDS,IslandSandbox.Task.CROSS->{
                 base=base.copy(gazeYaw=19f*sin(spent/560f),gazePitch=if(task==IslandSandbox.Task.SURVEY)12f else -8f,roll=.055f)
                 null
             }

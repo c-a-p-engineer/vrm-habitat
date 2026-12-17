@@ -9,6 +9,7 @@ import kotlin.math.*
 internal object IslandNavigation {
     const val FORD_D=6f
     const val BRIDGE_D=7.90f
+    val FAR_BANK_LOOKOUT=RoomPoint(2.48f,11.30f)
     const val SHORE_D=12.54f
     const val POND_X=3.55f
     const val POND_D=8.15f
@@ -118,6 +119,29 @@ internal object IslandNavigation {
             return null
         }
         fun route(start:RoomPoint,goal:RoomPoint,boat:Boolean=false):List<RoomPoint> {
+            // The far-bank outing is deliberate, not a shortest-path detour. On
+            // either leg prefer the real bridge, then the physical shallow ford.
+            fun far(p:RoomPoint)=p.x-river.x in 2.14f..6.8f&&p.d-river.d in 5.15f..16.25f
+            val outbound=!boat&&far(goal)&&start.x<=river.x+.45f
+            val inbound=!boat&&far(start)&&goal.x<=river.x+.45f
+            if(outbound||inbound){
+                val crossings=if(bridgeReady)listOf(BRIDGE_D,FORD_D)else listOf(FORD_D)
+                for(d in crossings){
+                    val near=RoomPoint(river.x+if(d==BRIDGE_D)-.15f else .44f,river.d+d)
+                    val far=RoomPoint(river.x+if(d==BRIDGE_D)2.39f else 2.19f,river.d+d)
+                    val a=if(outbound)near else far
+                    val b=if(outbound)far else near
+                    if(!clear(a,b))continue
+                    val approach=ordinaryRoute(start,a,false)
+                    val departure=ordinaryRoute(b,goal,false)
+                    if(approach.isNotEmpty()&&departure.isNotEmpty())
+                        return approach+departure
+                }
+                return emptyList()
+            }
+            return ordinaryRoute(start,goal,boat)
+        }
+        private fun ordinaryRoute(start:RoomPoint,goal:RoomPoint,boat:Boolean):List<RoomPoint> {
             val a=standNear(start,boat)?:return emptyList()
             val b=standNear(goal,boat)?:return emptyList()
             if(clear(a,b,boat))return listOf(a,b)

@@ -27,7 +27,7 @@ internal object IslandTaskText {
         IslandSandbox.Task.REPAIR_BRIDGE->"橋の板を交換"
         IslandSandbox.Task.MEND_AXE->"斧を研ぎ直す"
         IslandSandbox.Task.DETOUR->"傷んだ橋を避けて山道へ"
-        IslandSandbox.Task.CROSS->"橋を渡る"
+        IslandSandbox.Task.CROSS->"橋を渡り、対岸の奥へ"
         IslandSandbox.Task.CAVE_DIG->"洞窟を掘り広げる"
         IslandSandbox.Task.BUILD_HEARTH->"石を組んでかまどを作る"
         IslandSandbox.Task.GATHER_CLAY->"川辺で粘土を採る"
