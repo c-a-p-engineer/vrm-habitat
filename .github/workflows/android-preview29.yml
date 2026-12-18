@@ -60,13 +60,15 @@ jobs:
           openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -in "$private/release.tar" -out "$zipdir/release.tar.enc" -pass "file:$private/passphrase"
           cat > "$private/public.pem" <<'KEY'
           -----BEGIN PUBLIC KEY-----
-          MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA0Dc8GUDGxZDNXP/AsLPi
-          zJsTDy+WLGNo5NgRdL1MLwh8UIZLqODYyiLD/S8k0+J02IJsGz05l18wNuCvDDt5
-          QNTgMWrnc3UbmChQXRZxVTJ1c/qyTMcoRROk1hi1BjaQHaF9yLHPxpl+fRa0vLzr
-          3VcBasUgWJuee5Cyv8wzgHlEyOeh7p+buGydq13w3Ft8FKZJDVTgFnu/6bA/9xG6
-          0OUmJw8sl95hNa4nEF5Gu/wJVZ7qfe9qi0iKCi8DD7bFT9OdmbPI+Agemx0Pp1oH
-          H8m2gj+FS2NQYeuLMTPV77ohuh5bdgUYMTe7IIwQ9sKQVVh9Qm+s5Cv8JKtlKW6Y
-          yQIDAQAB
+          MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEA4NH4DfGyNlGer7YkzyGh
+          AoBQ/9KDaIp01Nk7VFaytuBSiPKhSPO+qLVH+2ZqKUbB4x3sdsl5MBjnJJBKp26O
+          35x0nz3NXOTfdNuKZBDokYoL7fxMamtiE3Z6iKLUDiSbAf9hP7u7udxlMM8fBZNr
+          oulFe5/qeIUTE+U7WxTnNgrMTFiwJDYB0fhnmOaW/sXq68h83XVxGUmrLeExdDsa
+          IGycNm+JisPIzmMWhcvRPxM++K21Kwi3WdRM+VYH+KZdBXZPDXzQSLHipFiJQJ2B
+          qIt6omh7VziBg2TeYTm8LA2uzHZEQWLfox1osBMrJKzk8Ot0u/aXaytwLtNuCkib
+          4Yvwtxl0zk/d2sqVS24CMEWbs9DcIYPzOrdTKcDt2Fi+D5+8LyA4fx6gVD4Siqq2
+          e8exfCocNtb+bqZi/xuKoELQEE+2zDxyIwyTFrfy/jXNeO8+8eIDAc27mxKaBv0f
+          2BPpQj93gTYH8QkkwRBOFdd7OVuuJQwm3YTxoqO9k1BzAgMBAAE=
           -----END PUBLIC KEY-----
           KEY
           openssl pkeyutl -encrypt -pubin -inkey "$private/public.pem" -pkeyopt rsa_padding_mode:oaep -pkeyopt rsa_oaep_md:sha256 -in "$private/passphrase" -out "$zipdir/passphrase.enc"

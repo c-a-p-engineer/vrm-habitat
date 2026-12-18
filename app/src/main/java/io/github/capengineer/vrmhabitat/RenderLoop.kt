@@ -42,6 +42,7 @@ class RenderLoop(private val context:Context,private val lockScreenActive:()->Bo
     private var leisureSeconds=0f
     private var leisureAfterCount=-1L
     private var rainPlayed=false
+    private var caveReplaySeconds=0f
     private var stormBeganAt=0L
     private var saver=false
     private var saverReadAt=0L
@@ -416,7 +417,8 @@ class RenderLoop(private val context:Context,private val lockScreenActive:()->Bo
         if(!active||leisure?.kind?.let{it.weatherCover!=rain||
             (it==IslandLeisure.Kind.TIDE&&!scenery.lowTide)||
             (it==IslandLeisure.Kind.RAIN_TRAIL&&!scenery.afterRain)}==true) {leisure=null;leisureSeconds=0f}
-        if(!rain)rainPlayed=false
+        if(!rain){rainPlayed=false;caveReplaySeconds=0f}
+        else if(active&&displayZone==HouseZone.CAVE)caveReplaySeconds=(caveReplaySeconds-dt).coerceAtLeast(0f)
         if(weather!=IslandWeather.Kind.STORM||!active)stormBeganAt=0L
         else if(stormBeganAt==0L)stormBeganAt=now
         val stormPulse=(now-stormBeganAt).takeIf{stormBeganAt>0L&&it in 0..890}?.let{it/890f}
@@ -501,6 +503,16 @@ class RenderLoop(private val context:Context,private val lockScreenActive:()->Bo
         val task=state.active
         val holding=returning||showEncounter!=null||(state.active==null&&finishedTask!=null&&now-sandboxFinishedAt<1350L)
         val restIndoors=state.houseStage>=3&&(!rain||!state.roofLeaks)&&state.site!=null&&settings.modelScale<=1.25f
+        val dark=eventMinute<330||eventMinute>=1200
+        val scheduledRest=task==IslandSandbox.Task.REST
+        // Sleeping never diverts a boat before it has reached the dry coast.
+        val offLand=displayZone==HouseZone.SEA&&!CrescentCoast.land(localPoint.x,localPoint.d)
+        val caveBed=if(IslandCaveCamp.canApproach(returning,offLand)&&IslandCaveCamp.useBed(state,scheduledRest,rain,dark,restIndoors)&&
+            active&&replay==null&&showEncounter==null&&wildEvent==null)IslandCaveCamp.bed else null
+        if(caveBed!=null){
+            if(leisure?.kind?.weatherCover==true){leisure=null;leisureSeconds=0f}
+            vignette=null
+        }
         val temporary=IslandShelter.temporary(state,settings.modelScale<=1.25f)
         val fallbackRestZone=state.site?.zone?:HouseZone.SEA
         val stormRest=if(restIndoors)null else IslandShelter.stormHighGround(weather,fallbackRestZone,state)
@@ -514,25 +526,33 @@ class RenderLoop(private val context:Context,private val lockScreenActive:()->Bo
         // Keep an interrupted job intact and never spend its progress during the rain.
         val refuge=rainSession.update(weather,active&&rain&&replay==null&&!returning,
             displayZone,state,settings.modelScale<=1.25f)
-        if(active&&rain&&!rainPlayed&&leisure==null&&refuge!=null&&displayZone==refuge.zone&&
+        val houseNightShelter=rain&&dark&&restIndoors&&refuge?.cover==IslandShelter.Cover.ROOF
+        if(houseNightShelter&&displayZone==restZone){
+            if(leisure?.kind?.weatherCover==true){leisure=null;leisureSeconds=0f}
+            vignette=null
+        }
+        val mayPlaySheltered=if(displayZone==HouseZone.CAVE)IslandLeisure.canReplayCave(caveReplaySeconds) else !rainPlayed
+        if(active&&caveBed==null&&!houseNightShelter&&rain&&mayPlaySheltered&&leisure==null&&vignette==null&&showEncounter==null&&wildEvent==null&&refuge!=null&&displayZone==refuge.zone&&
             hypot(localPoint.x-refuge.point.x,localPoint.d-refuge.point.d)<.27f){
             leisure=IslandLeisure.choose(displayZone,localPoint,state.seed,state.count,true,weather==IslandWeather.Kind.STORM,true)
-            rainPlayed=leisure!=null
+            if(displayZone==HouseZone.CAVE&&leisure!=null)caveReplaySeconds=IslandLeisure.CAVE_REPLAY_SECONDS
+            else rainPlayed=leisure!=null
         }
-        if(active&&rain&&refuge!=null&&leisure==null&&vignette==null&&showEncounter==null&&wildEvent==null&&
+        if(active&&caveBed==null&&!houseNightShelter&&rain&&refuge!=null&&leisure==null&&vignette==null&&showEncounter==null&&wildEvent==null&&
             displayZone==refuge.zone&&hypot(localPoint.x-refuge.point.x,localPoint.d-refuge.point.d)<.23f){
             vignette=vignetteDirector.start(displayZone,localPoint,IslandVignettes.trigger(finishedTask?:task),weather,eventMinute,state.seed,state.count,true,weatherOnly=true)
         }
         val play=leisure?.let{IslandLeisure.frame(it,leisureSeconds)}
         val vignetteFrame=vignette?.let(IslandVignettes::frame)
-        var spot=if(vignetteFrame!=null)IslandSandbox.Spot(displayZone,vignetteFrame.point)
+        var spot=if(returning)IslandSandbox.Spot(HouseZone.SEA,seaDock)
+            else if(caveBed!=null)IslandSandbox.Spot(HouseZone.CAVE,caveBed)
+            else if(vignetteFrame!=null)IslandSandbox.Spot(displayZone,vignetteFrame.point)
             else if(play!=null)IslandSandbox.Spot(requireNotNull(leisure).zone,play.point)
             else if(wildEvent!=null)IslandSandbox.Spot(HouseZone.FOREST,wildEvent.resident)
             else if(refuge!=null)IslandSandbox.Spot(refuge.zone,refuge.point)
             else if(replay!=null)IslandSandbox.Spot(displayZone,localPoint)
             else if(holding)IslandSandbox.Spot(displayZone,
             if(returning)seaDock else if(showEncounter==IslandProvisions.Event.BEES)RoomPoint((encounterPoint.x+.7f).coerceIn(-.7f,.7f),encounterPoint.d-.9f) else localPoint)
-            else if(task==IslandSandbox.Task.REST&&stormRest==null&&rain&&state.roofLeaks)IslandSandbox.Spot(HouseZone.CAVE,RoomPoint(.33f,8.18f))
             else if(task==IslandSandbox.Task.REST)IslandSandbox.Spot(restZone,restAim) else IslandSandbox.target(state,false)
         // Reach the pier on land before the island resident can enter the coastal water.
         val unboarded=task?.needsBoat==true&&state.canLaunch&&!rain&&!holding&&
@@ -624,8 +644,8 @@ class RenderLoop(private val context:Context,private val lockScreenActive:()->Bo
             nav.clear();worldJourney.snap(before,priorLocal);navBlockedSeconds=0f
         }
         val doTask=active&&!unboarded&&!returning&&play==null&&vignetteFrame==null&&arrived&&task!=null&&showEncounter==null&&refuge==null&&wildEvent==null
-        val sleeping=(doTask&&task==IslandSandbox.Task.REST)||(recovering&&arrived)
-        val dark=eventMinute<330||eventMinute>=1200
+        val sleeping=!pathBlocked&&((doTask&&task==IslandSandbox.Task.REST)||(recovering&&arrived)||
+            (caveBed!=null&&arrived&&zone==HouseZone.CAVE)||(houseNightShelter&&arrived&&zone==restZone))
         val aboard=state.canLaunch&&zone==HouseZone.SEA&&((task?.needsBoat==true&&!unboarded&&(returning||!rain))||(holding&&finishedTask?.needsBoat==true))&&localPoint.d>=12.04f
         val action=when {lockScreen||pathBlocked->Action.IDLE;aboard->Action.IDLE;vignetteFrame?.moving==true&&gap>.01f->Action.WANDER;vignetteFrame!=null->Action.IDLE;(play?.beat==IslandLeisure.Beat.MOVE||(leisure?.kind==IslandLeisure.Kind.SHALLOWS&&play?.beat==IslandLeisure.Beat.SETTLE))&&gap>.017f->Action.WANDER;play!=null->Action.IDLE;!arrived->Action.WANDER;sleeping->Action.SLEEP;else->Action.IDLE}
         val spent=state.elapsed
@@ -652,6 +672,14 @@ class RenderLoop(private val context:Context,private val lockScreenActive:()->Bo
             val tilt=if(r.kind==IslandLeisure.Kind.THUNDER) -.16f else .05f*r.side
             base=base.copy(jump=base.jump+play.hop-.14f*shallowDip,gazePitch=if(r.kind in setOf(IslandLeisure.Kind.CRAB,IslandLeisure.Kind.RAIN,IslandLeisure.Kind.SHALLOWS))14f else -3f,
                 roll=base.roll+tilt*sin(leisureSeconds*2.4f),gazeYaw=if(r.kind==IslandLeisure.Kind.CAMERA)0f else 12f*r.side)
+        }
+        if(leisure?.kind==IslandLeisure.Kind.CAVE_PLAY&&play?.beat==IslandLeisure.Beat.POSE){
+            val beat=sin(leisureSeconds*9.6f)
+            base=when(play.cue){
+                "💎"->base.copy(gazePitch=-12f,gazeYaw=18f*requireNotNull(leisure).side,roll=.09f*beat)
+                "💧"->base.copy(gazePitch=16f,roll=.07f*beat)
+                else->base.copy(gazePitch=11f,roll=.14f*beat,squash=base.squash-.08f)
+            }
         }
         val startled=surpriseAt?.let{(now-it)/840f}?.takeIf{it in 0f..1f}?:0f
         if(homeVisible&&!sleeping&&startled>0f){
