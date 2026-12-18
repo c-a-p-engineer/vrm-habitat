@@ -10,7 +10,7 @@ data class SceneSettings(val timeSync:Boolean=true,val style:MaterialStyle=Mater
     val autoCamera:Boolean=true, val homeCamera:HomeCamera=HomeCamera.FOLLOW,
     val houseStyle:HouseStyle=HouseStyle.entries.first(), val personality:ResidentPersonality=ResidentPersonality.BALANCED,
     val homeTouch:Boolean=true,val sleepDetails:Boolean=true,val clockRate:Int=1, val clockAnchor:Long=0L, val clockOrigin:Int=420,
-    val worldLook:WorldLook=WorldLook.ORIGINAL,val powerDusk:Boolean=false,val targetPlay:Boolean=false){
+    val worldLook:WorldLook=WorldLook.ORIGINAL,val powerDusk:Boolean=false,val targetPlay:Boolean=false,val lineBoil:Boolean=false){
     fun layout()=ModelLayout(modelScale,modelX,modelY,.82f)
     fun light():Float {
         if(!timeSync)return 1f
@@ -35,14 +35,14 @@ object SceneStore {
             runCatching{HouseStyle.valueOf(p.getString("houseStyle", "")!!)}.getOrElse{HouseStyle.entries.first()},
             runCatching{ResidentPersonality.valueOf(p.getString("personality", "")!!)}.getOrDefault(ResidentPersonality.BALANCED),
             p.getBoolean("homeTouch",true),p.getBoolean("sleepDetails",true),
-            p.getInt("clockRate",1).takeIf{it in HabitatClock.normalRates}?:1,p.getLong("clockAnchor",0L),p.getInt("clockOrigin",420),WorldLook.from(p.getString(WorldLook.preferenceKey,null)),p.getBoolean("power_dusk",false),p.getBoolean("target_play",false))
+            p.getInt("clockRate",1).takeIf{it in HabitatClock.normalRates}?:1,p.getLong("clockAnchor",0L),p.getInt("clockOrigin",420),WorldLook.from(p.getString(WorldLook.preferenceKey,null)),p.getBoolean("power_dusk",false),p.getBoolean("target_play",false),p.getBoolean("line_boil",false))
     }
     fun write(c:Context,s:SceneSettings){
         prefs(c).edit().putBoolean("time",s.timeSync).putString("style",s.style.name).putBoolean("autoCamera",s.autoCamera)
             .putString("homeCamera",s.homeCamera.name).putString("houseStyle",s.houseStyle.name).putString("personality",s.personality.name)
             .putBoolean("homeTouch",s.homeTouch).putBoolean("sleepDetails",s.sleepDetails)
             .putInt("clockRate",s.clockRate).putLong("clockAnchor",s.clockAnchor).putInt("clockOrigin",s.clockOrigin)
-            .putBoolean("power_dusk",s.powerDusk).putBoolean("target_play",s.targetPlay).putString(WorldLook.preferenceKey,s.worldLook.name).putFloat("modelScale",s.modelScale).putFloat("modelX",s.modelX).putFloat("modelY",s.modelY)
+            .putBoolean("power_dusk",s.powerDusk).putBoolean("target_play",s.targetPlay).putBoolean("line_boil",s.lineBoil).putString(WorldLook.preferenceKey,s.worldLook.name).putFloat("modelScale",s.modelScale).putFloat("modelX",s.modelX).putFloat("modelY",s.modelY)
             .putBoolean("cameraExplicit",true).putFloat("cameraX",s.camera.panX).putFloat("cameraY",s.camera.panY)
             .putFloat("cameraYaw",s.camera.yaw).putFloat("cameraPitch",s.camera.pitch).putFloat("cameraZoom",s.camera.zoom).apply()
     }

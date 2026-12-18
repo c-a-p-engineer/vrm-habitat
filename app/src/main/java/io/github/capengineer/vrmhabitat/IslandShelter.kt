@@ -30,6 +30,23 @@ internal object IslandShelter {
         return Refuge(Cover.TEMPORARY,site.zone,
             RoomPoint(center.x,center.d+(IslandCabin.REST_D-IslandCabin.CENTER_D)*TEMP_SCALE))
     }
+    /** Choose once per wet spell and weather severity; arrival never times out. */
+    class RainSession {
+        private var previous=IslandWeather.Kind.CLEAR
+        private var target:Refuge?=null
+        fun update(kind:IslandWeather.Kind,enabled:Boolean,zone:HouseZone,s:IslandSandbox.State,
+                   fitsRoof:Boolean=true):Refuge? {
+            if(!enabled||!kind.wet){
+                target=null;previous=IslandWeather.Kind.CLEAR
+            }else if(previous!=kind||target==null||
+                (target?.cover==Cover.ROOF&&(s.roofLeaks||!fitsRoof))||
+                (target?.cover==Cover.TEMPORARY&&!fitsRoof)){
+                target=choose(kind,zone,s,fitsRoof);previous=kind
+            }
+            return target
+        }
+    }
+
     fun choose(kind:IslandWeather.Kind,zone:HouseZone,s:IslandSandbox.State,fitsRoof:Boolean=true):Refuge? {
         if(!kind.wet)return null
         val roof=s.site?.takeIf{s.houseStage>=3&&!s.roofLeaks&&fitsRoof}?.let {

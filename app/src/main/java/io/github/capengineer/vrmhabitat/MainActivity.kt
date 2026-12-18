@@ -275,6 +275,8 @@ class MainActivity : Activity() {
                 chips(section,if(jp())listOf("標準","フィギュア","粘土","切り絵","セルアニメ")else listOf("Original","Figure","Clay","Paper","Cel"),scene.worldLook.ordinal,2){i->
                     update(scene.copy(worldLook=WorldLook.entries[i]));switchTab(3)
                 }
+                option(section,words("輪郭のゆらぎ（ラインボイル）","Hand-drawn outline (line boil)"),scene.lineBoil){v->update(scene.copy(lineBoil=v))}
+                label(section,words("住人の輪郭だけをわずかに揺らします。画風とは別に設定できます。","Subtle movement along the resident silhouette, independent of world style."),12f,muted)
                 option(section,words("省電力中だけ夕暮れにする","Dusk while Battery Saver is on"),scene.powerDusk){v->update(scene.copy(powerDusk=v))}
                 label(section,words("キャラ、風景、空や小物にまとめて反映。VRM本体は変更しません。","Styles the resident, scenery, sky and props without altering the VRM."),12f,muted);gap(section,12)
                 label(section,words("標準のキャラ質感","Character finish"),17f,ink,true);gap(section,10)

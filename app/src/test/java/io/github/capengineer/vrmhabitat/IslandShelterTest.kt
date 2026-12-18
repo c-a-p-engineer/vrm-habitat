@@ -4,6 +4,19 @@ import org.junit.Test
 
 class IslandShelterTest {
     private val start=IslandSandbox.start(17L)
+    @Test fun neverLeavesShelterDuringRainAndReleasesOnClear(){
+        val visit=IslandShelter.RainSession()
+        val rain=IslandWeather.Kind.RAIN
+        val original=visit.update(rain,true,HouseZone.SEA,start)
+        assertNotNull(original)
+        repeat(60 * 30){
+            assertEquals(original,visit.update(rain,true,HouseZone.FOREST,start))
+        }
+        assertNull(visit.update(IslandWeather.Kind.CLEAR,true,HouseZone.FOREST,start))
+        assertEquals(IslandShelter.Cover.CANOPY,visit.update(rain,true,HouseZone.FOREST,start)?.cover)
+        assertEquals(IslandShelter.Cover.HIGH_GROUND,visit.update(IslandWeather.Kind.STORM,true,HouseZone.SEA,start)?.cover)
+        assertNull(visit.update(rain,false,HouseZone.SEA,start))
+    }
     @Test fun forestCanopyOnlyInOrdinaryRain(){
         assertNull(IslandShelter.choose(IslandWeather.Kind.CLEAR,HouseZone.FOREST,start))
         assertEquals(IslandShelter.Cover.CANOPY,IslandShelter.choose(IslandWeather.Kind.RAIN,HouseZone.FOREST,start)?.cover)

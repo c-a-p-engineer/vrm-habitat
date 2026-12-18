@@ -83,3 +83,6 @@
 対岸,花あかりの原,新しい散策先,橋の先,IslandFarBank / BlockIslandMeshes,P21実機未確認
 洞窟の先,出口と隠れた森,別フィールド,第3段階の掘削後,IslandCave / IslandPortal,P21実機未確認
 山から海,湧き口・滝・河口,連続した川,屋外,IslandRiver / BlockIslandMeshes,P21実機未確認
+浜,干潮の磯の岩,干潮にだけ見える景色,干潮・雨天外,IslandScenicTerrain,Preview 29・実機未確認
+川の対岸,原っぱの草と小鳥,寄り道と飛び立ち,橋の先の原っぱ,IslandScenicTerrain,Preview 29・実機未確認
+山道,濡れた反射,雨上がりの演出,雨上がり,IslandScenicTerrain,Preview 29・実機未確認

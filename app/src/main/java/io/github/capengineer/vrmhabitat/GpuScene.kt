@@ -31,6 +31,10 @@ class GpuScene {
     private var rainProgram=0
     private val skyLocations=IntArray(9)
     private var worldLookUniform=-1
+    private var viewEyeUniform=-1
+    private var lineBoilUniform=-1
+    private var lineViewportUniform=-1
+
     private var vbo=0
     private var roomVbo=0
     private var roomVertices=0
@@ -90,17 +94,28 @@ class GpuScene {
             attribute vec4 aJoint; attribute vec4 aWeight; attribute vec3 aEmission;
             attribute vec3 aBlink; attribute vec3 aBlinkNormal;
             uniform mat4 uMvp; uniform mat4 uModel; uniform mat4 uBones[22]; uniform float uBlink;
+            uniform mediump vec3 uLineBoil; uniform vec2 uLineViewport;
             varying vec3 vNorm; varying vec3 vColor; varying vec3 vEmission; varying vec3 vHabitatPos;
             varying vec3 vWorld; varying float vDepth;
             void main(){mat4 skin=uBones[int(aJoint.x)]*aWeight.x+uBones[int(aJoint.y)]*aWeight.y+uBones[int(aJoint.z)]*aWeight.z+uBones[int(aJoint.w)]*aWeight.w;
             gl_Position=uMvp*skin*vec4(aPos+aBlink*uBlink,1.0);vNorm=(uModel*skin*vec4(aNorm+aBlinkNormal*uBlink,0.0)).xyz;vColor=aColor;vEmission=aEmission;vHabitatPos=aPos;
-            vWorld=(uModel*skin*vec4(aPos+aBlink*uBlink,1.0)).xyz;vDepth=gl_Position.w;}""",
+            vWorld=(uModel*skin*vec4(aPos+aBlink*uBlink,1.0)).xyz;vDepth=gl_Position.w;
+            if(uLineBoil.x>0.5){
+              vec4 delta=uMvp*skin*vec4(aNorm+aBlinkNormal*uBlink,0.0);
+              vec2 ray=delta.xy-delta.w*gl_Position.xy/max(gl_Position.w,0.001);
+              vec2 dir=ray/max(length(ray),0.0001);
+              float phase=uLineBoil.y*0.3926991;
+              float jitter=0.38*sin(dot(aPos,vec3(11.0,15.0,8.0))+phase)
+                         +0.24*sin(dot(aPos,vec3(-19.0,13.0,9.0))-phase*3.0);
+              gl_Position.xy+=dir*(1.45+jitter)*gl_Position.w*uLineViewport;
+            }}""",
             """precision mediump float; varying vec3 vNorm; varying vec3 vColor; varying vec3 vEmission;
             varying vec3 vHabitatPos; varying vec3 vWorld; varying float vDepth;
-            uniform vec4 uTorch; uniform vec4 uIslandFog;
+            uniform vec4 uTorch; uniform vec4 uIslandFog; uniform vec3 uViewEye; uniform mediump vec3 uLineBoil;
             uniform int uStyle; uniform float uLight; uniform float uTreeFade;
             ${WorldLookShader.surface}
             void main(){
+              if(uLineBoil.x>0.5){gl_FragColor=vec4(0.15,0.125,0.17,1.0);return;}
               // Stable screen-door coverage keeps opaque depth and does not touch blend state.
               if(uTreeFade>0.0){
                 vec2 cell=mod(floor(gl_FragCoord.xy),4.0);
@@ -139,7 +154,7 @@ class GpuScene {
               vec3 linear=shaded*exposure+pow(clamp(vEmission,0.0,1.0),vec3(2.2));
               if (uWorldLook > 0.5) {
                 vec3 neutral = c * (0.62 + 0.38 * ndl);
-                vec3 themed = habitatLook(c,neutral,n,vec3(0.0,0.0,1.0),vHabitatPos,ndl);
+                vec3 themed = habitatLook(c,neutral,n,normalize(uViewEye-vWorld),vHabitatPos,ndl);
                 linear = pow(themed,vec3(2.2))*(0.39+0.61*uLight)+pow(clamp(vEmission,0.0,1.0),vec3(2.2));
               }
               if(uTorch.w>0.0){
@@ -152,11 +167,14 @@ class GpuScene {
               vec3 outColor=pow(clamp(linear,0.0,1.0),vec3(1.0/2.2));
               float summit=smoothstep(0.5,4.5,vWorld.y);
               float mist=uIslandFog.a*smoothstep(18.0,37.0+summit*54.0,vDepth)*(1.0-0.23*summit);
-              gl_FragColor=vec4(mix(outColor,uIslandFog.rgb,mist),1.0);}""")
+              gl_FragColor=vec4(habitatFinish(mix(outColor,uIslandFog.rgb,mist)),1.0);}""")
         blinkPosAttr=glGetAttribLocation(modelProgram,"aBlink")
         blinkNormAttr=glGetAttribLocation(modelProgram,"aBlinkNormal")
         blinkUniform=glGetUniformLocation(modelProgram,"uBlink")
         worldLookUniform=glGetUniformLocation(modelProgram,"uWorldLook")
+        viewEyeUniform=glGetUniformLocation(modelProgram,"uViewEye")
+        lineBoilUniform=glGetUniformLocation(modelProgram,"uLineBoil")
+        lineViewportUniform=glGetUniformLocation(modelProgram,"uLineViewport")
         torchUniform=glGetUniformLocation(modelProgram,"uTorch")
         fogUniform=glGetUniformLocation(modelProgram,"uIslandFog")
         treeFadeUniform=glGetUniformLocation(modelProgram,"uTreeFade")
@@ -224,7 +242,7 @@ class GpuScene {
               vec3 sun=mix(vec3(1.0,.77,.48),vec3(1.0,.95,.68),smoothstep(.59,.88,uBody.y));
               vec3 col=mix(sun,vec3(.91,.94,1.0),uMoon);
               sky=mix(sky,col,.29*glow*uBodyVisibility);
-              gl_FragColor=vec4(habitatSkyLook(mix(sky,col,mix(disc,crescent,uMoon)*uBodyVisibility),uv),1.0);
+              gl_FragColor=vec4(habitatFinish(habitatSkyLook(mix(sky,col,mix(disc,crescent,uMoon)*uBodyVisibility),uv)),1.0);
             }""")
         skyLocations[0]=glGetAttribLocation(skyProgram,"aPos")
         for((i,name) in listOf("uTop","uHorizon","uBody","uAspect","uMoon","uStars","uWorldLook","uBodyVisibility").withIndex())
@@ -272,6 +290,23 @@ class GpuScene {
     private var shownCaveStage=0
     private var islandCenter:RoomPoint?=null
     private var cabinCache:Pair<HouseZone?,Float?>?=null
+    private var scenicVbo=0
+    private var meadowVbo=0
+    private var scenicVertices=0
+    private var meadowVertices=0
+    private var scenicFlags=0
+    internal fun setScenery(lowTide:Boolean,afterRain:Boolean){
+        val flags=(if(lowTide)1 else 0)+(if(afterRain)2 else 0)
+        if(scenicVbo==0){
+            val ids=IntArray(2);glGenBuffers(2,ids,0);scenicVbo=ids[0];meadowVbo=ids[1]
+            meadowVertices=uploadMesh(BlockIslandMeshes.scenicSurface(false,false,meadowOnly=true),meadowVbo)
+        }
+        if(flags!=scenicFlags){
+            scenicFlags=flags
+            scenicVertices=if(flags==0)0 else uploadMesh(BlockIslandMeshes.scenicSurface(lowTide,afterRain),scenicVbo)
+        }
+    }
+
     fun setHabitat(zone:HouseZone, style:HouseStyle, bare:Boolean=false,bridgeBuilt:Boolean=true,sandboxWorld:Boolean=false,caveStage:Int=0,
         surfaceCenter:RoomPoint?=null,cabinZone:HouseZone?=null,cabinX:Float?=null){
         val surface=surfaceCenter?.takeIf{sandboxWorld&&IslandSurface.isSurface(zone)}
@@ -698,7 +733,21 @@ class GpuScene {
         initRoom();Matrix.setIdentityM(m,0);Matrix.translateM(m,0,0f,floor,0f);Matrix.scaleM(m,0,xRange,yRange,1f)
         val backdrop=islandCenter
         if(backdrop!=null)Matrix.translateM(m,0,-backdrop.x,0f,backdrop.d)
+        glUniform3f(viewEyeUniform,
+            -(view[0]*view[12]+view[1]*view[13]+view[2]*view[14]),
+            -(view[4]*view[12]+view[5]*view[13]+view[6]*view[14]),
+            -(view[8]*view[12]+view[9]*view[13]+view[10]*view[14]))
         drawMesh(roomVbo,roomVertices,identityPalette,0,light,tree=fadeTree)
+        if(backdrop!=null){
+            if(scenicVertices>0)drawMesh(scenicVbo,scenicVertices,identityPalette,0,light)
+            if(meadowVertices>0){
+                val original=m[4]
+                m[4]=original+xRange*.23f*sin(fieldTime*1.7f)
+                drawMesh(meadowVbo,meadowVertices,identityPalette,0,light)
+                m[4]=original
+            }
+        }
+
         if(drawFog)glUniform4f(fogUniform,0f,0f,0f,0f)
         if(backdrop!=null&&!lockScreen&&islandFootprints.isNotEmpty())
             drawIslandFootprints(islandFootprints,backdrop,floor,xRange,yRange,light)
@@ -1098,6 +1147,16 @@ class GpuScene {
         if(vertices>0){
             actorMatrix.copyInto(m)
             if(lockScreen)lockScissor(w,h)
+            if(settings.lineBoil){
+                // Back-facing shell uses the same skinning/eye-closure pose.
+                // Depth remains enabled, so foreground scenery still wins.
+                glEnable(GL_CULL_FACE);glCullFace(GL_FRONT)
+                glUniform3f(lineBoilUniform,1f,LineBoil.frame(time).toFloat(),0f)
+                glUniform2f(lineViewportUniform,2f/w.coerceAtLeast(1),2f/h.coerceAtLeast(1))
+                drawMesh(vbo,vertices,palette,settings.style.ordinal,light,blink)
+                glUniform3f(lineBoilUniform,0f,0f,0f)
+                glCullFace(GL_BACK);glDisable(GL_CULL_FACE)
+            }
             drawMesh(vbo,vertices,palette,settings.style.ordinal,light,blink)
             if(lockScreen)glDisable(GL_SCISSOR_TEST)
         }
@@ -1549,6 +1608,7 @@ class GpuScene {
         if(leafVbo!=0)glDeleteBuffers(1,intArrayOf(leafVbo),0)
         reactionVbos.filter{it!=0}.toIntArray().let{if(it.isNotEmpty())glDeleteBuffers(it.size,it,0)}
         if(vbo!=0)glDeleteBuffers(2,intArrayOf(vbo,bgVbo),0)
+        if(scenicVbo!=0)glDeleteBuffers(2,intArrayOf(scenicVbo,meadowVbo),0)
         if(roomVbo!=0){glDeleteBuffers(1,intArrayOf(roomVbo),0);glDeleteBuffers(toyVbos.size,toyVbos,0)}
         if(activityVbos[0]!=0)glDeleteBuffers(activityVbos.size,activityVbos,0)
         if(modelProgram!=0)glDeleteProgram(modelProgram)

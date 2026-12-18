@@ -158,3 +158,6 @@ Preview 13 のブロック造形は [無人島の造形規格](island-art-direct
 - 対岸「花あかりの原」：花木と苔岩、小道。日中は蝶、夜はホタル。 `IslandFarBank` と `BlockIslandMeshes`。
 - 洞窟と奥の森：掘削後の通り穴、帰り道の岩門、森の花。 `IslandCave`（C++生成）と `IslandPortal`。
 - 山と河口：山の湧き口と滝、水面の連結。 `IslandRiver` と `BlockIslandMeshes`。
+
+### Preview 29の装飾
+干潮の磯の岩、橋の先の草と小鳥、雨上がりの山道の反射を追加。いずれも航行・通行の条件は変更しない。

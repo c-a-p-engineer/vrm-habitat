@@ -13,9 +13,27 @@ enum class WorldLook(val shaderId: Float, val title: String, val detail: String)
     }
 }
 
+internal object LineBoil {
+    const val RATE=8f
+    const val CYCLE=16
+    fun frame(seconds:Float):Int=if(seconds.isFinite()&&seconds>0f)
+        ((seconds%(CYCLE/RATE))*RATE).toInt().coerceIn(0,CYCLE-1) else 0
+}
+
 internal object WorldLookShader {
+    private val finish = """
+        vec3 habitatFinish(vec3 color) {
+            float y=dot(color,vec3(0.2126,0.7152,0.0722));
+            if(uWorldLook<0.5)return color;
+            float saturation=uWorldLook<1.5?1.04:(uWorldLook<2.5?.92:(uWorldLook<3.5?.88:1.08));
+            vec3 tone=uWorldLook<2.5?vec3(1.025,1.008,0.987):vec3(1.026,1.011,0.975);
+            return clamp(mix(vec3(y),color,saturation)*tone,0.0,1.0);
+        }
+    """.trimIndent()
+
     val surface = """
         uniform float uWorldLook;
+        ${finish}
 
         // Keep working in the renderer's color space and never change alpha.
         vec3 habitatLook(vec3 base, vec3 lit, vec3 n, vec3 v, vec3 p, float key) {
@@ -49,6 +67,7 @@ internal object WorldLookShader {
 
     val sky = """
         uniform float uWorldLook;
+        ${finish}
 
         vec3 habitatSkyLook(vec3 c, vec2 uv) {
             if (uWorldLook < 0.5) return c;
