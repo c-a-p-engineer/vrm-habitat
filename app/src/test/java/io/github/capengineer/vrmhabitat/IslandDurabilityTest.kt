@@ -14,6 +14,17 @@ class IslandDurabilityTest {
         assertFalse(fresh.weather(20,true,true,true).roofLeaking)
     }
 
+    @Test fun stormCannotCloseBridgeUnderAnActiveCrossing() {
+        val limit=IslandDurability.BRIDGE_WEAR_MAX
+        val wear=IslandDurability.Wear(bridge=limit-10)
+        val occupied=wear.weather(200,true,false,true,bridgeOccupied=true)
+        assertEquals(limit-1,occupied.bridge)
+        assertFalse(occupied.bridgeClosed)
+        val closed=occupied.weather(200,true,false,true,bridgeOccupied=false)
+        assertTrue(closed.bridgeClosed)
+        assertEquals(closed,closed.weather(200,true,false,true,bridgeOccupied=true))
+    }
+
     @Test fun wornBridgeDetoursAndCanBeRepaired() {
         val old=IslandSandbox.State(seed=42,bridgeStage=2,logs=1,wear=
             IslandDurability.Wear(bridge=IslandDurability.BRIDGE_WEAR_MAX))

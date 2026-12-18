@@ -1,0 +1,82 @@
+name: Android Preview 28 build
+
+"on":
+  push:
+    branches: [preview28-island-view-ci]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-preview28-island-view-ci
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        with:
+          gradle-version: "8.9"
+          cache-disabled: true
+          dependency-graph: disabled
+          build-scan-publish: false
+      - name: Assemble Preview 28 and run tests and lint
+        shell: bash
+        run: |
+          set -euo pipefail
+          gradle --no-daemon -PhabitatPreview=true :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
+      - name: Verify APK and encrypt delivery artifact
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk=${ANDROID_HOME:-${ANDROID_SDK_ROOT:?No Android SDK}}
+          bt="$(find "$sdk/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n1)"
+          private="$(mktemp -d)"
+          trap 'rm -rf "$private"' EXIT
+          zipdir="$RUNNER_TEMP/preview28-public"
+          mkdir -p "$zipdir"
+          apk="$private/VRM-Habitat-Preview28.apk"
+          cp app/build/outputs/apk/debug/app-debug.apk "$apk"
+          "$bt/aapt2" dump badging "$apk" > "$private/badging.txt"
+          grep -F "name='io.github.capengineer.vrmhabitat.preview28'" "$private/badging.txt"
+          grep -F "versionCode='40' versionName='0.33.2-preview'" "$private/badging.txt"
+          "$bt/apksigner" verify --verbose --print-certs "$apk" > "$private/signature.txt"
+          (cd "$private"; sha256sum VRM-Habitat-Preview28.apk > SHA256SUMS; cat SHA256SUMS)
+          find app/build/test-results/testDebugUnitTest -maxdepth 1 -name 'TEST-*.xml' -type f | sort > "$private/test-file-list.txt"
+          test -s "$private/test-file-list.txt"
+          cp app/build/reports/lint-results-debug.xml "$private/lint-results-debug.xml"
+          tar -C "$private" -cf "$private/release.tar" VRM-Habitat-Preview28.apk badging.txt signature.txt SHA256SUMS lint-results-debug.xml
+          tar -C app/build/test-results -rf "$private/release.tar" testDebugUnitTest
+          openssl rand -hex 32 > "$private/passphrase"
+          openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -in "$private/release.tar" -out "$zipdir/release.tar.enc" -pass "file:$private/passphrase"
+          cat > "$private/public.pem" <<'KEY'
+          -----BEGIN PUBLIC KEY-----
+          MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAuiJOvK3jYLOwa+c1yKHx
+          WqvyfBbKkgk7v82NR1mLWTNxnFizB4fPeIFm+GMZkWEZ1c3dKxIEaseYnZpG4cvH
+          sr1C7PkqnwY/gARRql1Mi+7tzHa9PsFHxTmutnrJ3NUHocnA34ZKL0yNpNtlXbaI
+          HvD3CGzGdiiPwMedNc6dvoWi573Sb3LqeE9eZjJNVQKrIAjxLB0WzPdck2KEkTWa
+          CkH/jmqmiY7LxvHq997vxQqrn/liNBSE3OdFkeTrzqGernwSlsaZZdLMp60x1O1w
+          Dpg8AT1ImWNZVgZTfElkWnoFj4nmSvHhwrBjwOZkSMl1sEWYZNK20if3uV95odX0
+          g2Oi71ieRaDRh3saBEsRC4xdJdJP+lbk4gR+tVEd4wxEqCMfuFf4q3R7t+4KjeBF
+          JncP9HgsTkkzdnzKDL/8RyWKOovANBJb5P5wQo/xbeDI5i6PU2xCkAkAFjxyoh5l
+          ccYf0bDx9/y+nB/98hZWFmeqz83faRTnu6TPRzPoMmybAgMBAAE=
+          -----END PUBLIC KEY-----
+          KEY
+          openssl pkeyutl -encrypt -pubin -inkey "$private/public.pem" -pkeyopt rsa_padding_mode:oaep -pkeyopt rsa_oaep_md:sha256 -in "$private/passphrase" -out "$zipdir/passphrase.enc"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: vrm-habitat-preview28-encrypted
+          path: ${{ runner.temp }}/preview28-public/
+          retention-days: 1
+          if-no-files-found: error
+          compression-level: 0
+

@@ -116,7 +116,7 @@ internal object IslandNavigation {
                 val t=((d-2f-i*.88f)/.88f).coerceIn(0f,1f)
                 val a=riverBank(i)+(riverBank(i+1)-riverBank(i))*t
                 if(x in a-PAD..a+riverWidth(i)+PAD){
-                    val ford=allowFord&&abs(d-FORD_D)<=.11f&&x in .40f..2.10f
+                    val ford=boat&&allowFord&&abs(d-FORD_D)<=.11f&&x in .40f..2.10f
                     val bridge=bridgeReady&&abs(d-BRIDGE_D)<=.12f&&x in -.22f..2.43f
                     if(!ford&&!bridge)return false
                 }
@@ -127,10 +127,9 @@ internal object IslandNavigation {
             val pieces=ceil(distance(a,b)/.078f).toInt().coerceAtLeast(1)
             return (0..pieces).all { safe(mix(a,b,it.toFloat()/pieces),boat,allowFord) }
         }
-        /** Sweep the feet every frame. A resident already in the ford when the bridge opens
-         * may leave by the escape route; planned movements cannot enter the old ford. */
+        /** Recheck the current geometry on every step; walking never uses the shallows. */
         fun canStep(from:RoomPoint,to:RoomPoint,boat:Boolean=false):Boolean =
-            clear(from,to,boat,boat||!bridgeReady||!safe(from,allowFord=false)&&safe(from))
+            clear(from,to,boat)
         fun standNear(p:RoomPoint,boat:Boolean,allowFord:Boolean=true):RoomPoint? {
             if(safe(p,boat,allowFord))return p
             for(r in 1..8)for(i in 0..15){
@@ -141,37 +140,23 @@ internal object IslandNavigation {
             return null
         }
         fun route(start:RoomPoint,goal:RoomPoint,boat:Boolean=false):List<RoomPoint> {
-            // If the bridge opened while someone was crossing the ford, allow the
-            // short exit to dry ground without planning another ford crossing.
-            if(bridgeReady&&!boat&&safe(start)&&!safe(start,allowFord=false)){
-                val banks=listOf(RoomPoint(river.x+.36f,river.d+FORD_D),RoomPoint(river.x+2.19f,river.d+FORD_D))
-                val bank=banks.filter{safe(it,allowFord=false)&&clear(start,it)}.minByOrNull{distance(start,it)}
-                if(bank!=null){
-                    val rest=route(bank,goal,false)
-                    if(rest.isNotEmpty())return listOf(start)+rest
-                }
-                return emptyList()
-            }
-            // The far-bank outing is deliberate, not a shortest-path detour. On
-            // either leg prefer the real bridge, then the physical shallow ford.
+            // Deliberate far-bank travel has exactly one foot crossing and cannot
+            // fall through to the general solver when work on the bridge is incomplete.
             fun far(p:RoomPoint)=p.x-river.x in 2.14f..6.8f&&p.d-river.d in 5.15f..16.25f
             val outbound=!boat&&far(goal)&&start.x<=river.x+.45f
             val inbound=!boat&&far(start)&&goal.x<=river.x+.45f
             if(outbound||inbound){
-                val crossings=if(bridgeReady)listOf(BRIDGE_D)else listOf(FORD_D)
-                for(d in crossings){
-                    val near=RoomPoint(river.x+if(d==BRIDGE_D)-.15f else .44f,river.d+d)
-                    val far=RoomPoint(river.x+if(d==BRIDGE_D)2.39f else 2.19f,river.d+d)
-                    val a=if(outbound)near else far
-                    val b=if(outbound)far else near
-                    if(!clear(a,b))continue
-                    val approach=ordinaryRoute(start,a,false,!bridgeReady)
-                    val departure=ordinaryRoute(b,goal,false,!bridgeReady)
-                    if(approach.isNotEmpty()&&departure.isNotEmpty())
-                        return approach+departure
-                }
+                if(!bridgeReady)return emptyList()
+                val near=RoomPoint(river.x-.15f,river.d+BRIDGE_D)
+                val across=RoomPoint(river.x+2.39f,river.d+BRIDGE_D)
+                val a=if(outbound)near else across
+                val b=if(outbound)across else near
+                if(!clear(a,b))return emptyList()
+                val approach=ordinaryRoute(start,a,false,false)
+                val departure=ordinaryRoute(b,goal,false,false)
+                return if(approach.isNotEmpty()&&departure.isNotEmpty())approach+departure else emptyList()
             }
-            return ordinaryRoute(start,goal,boat,boat||!bridgeReady)
+            return ordinaryRoute(start,goal,boat,boat)
         }
         private fun ordinaryRoute(start:RoomPoint,goal:RoomPoint,boat:Boolean,allowFord:Boolean):List<RoomPoint> {
             val a=standNear(start,boat,allowFord)?:return emptyList()
@@ -183,7 +168,7 @@ internal object IslandNavigation {
                 ((0..ceil((hi-lo)/CELL).toInt()).map{(lo+it*CELL).coerceAtMost(hi)}+
                     required.filter{it in lo..hi}).distinct().sorted()
             val sx=axis(loX,hiX,listOf(a.x,b.x,river.x-.15f,river.x+.45f,river.x+2.20f,river.x+2.39f,coast.x-.40f))
-            val sd=axis(loD,hiD,listOf(a.d,b.d,river.d+FORD_D,river.d+BRIDGE_D,coast.d+SHORE_D-.20f))
+            val sd=axis(loD,hiD,listOf(a.d,b.d,river.d+BRIDGE_D,coast.d+SHORE_D-.20f)+(if(boat)listOf(river.d+FORD_D)else emptyList()))
             val nx=sx.size
             val n=nx*sd.size
             fun pt(i:Int)=RoomPoint(sx[i%nx],sd[i/nx])

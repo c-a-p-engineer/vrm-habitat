@@ -428,8 +428,13 @@ class RenderLoop(private val context:Context,private val lockScreenActive:()->Bo
             if(claimed!=state){state=claimed;packageArrived=true}
         }else giftStore.sample(now,false)
         if(active&&rain){
+            val center=lastSurface?:IslandSurface.origin(displayZone)
+            val feet=RoomPoint(center.x+localPoint.x,center.d+localPoint.d)
+            val onUsableDeck=state.bridgeReady&&IslandSurface.isSurface(displayZone)&&
+                IslandNavigation.bridgeHeight(feet,true)>.035f
             val wear=state.wear.weather((dt*1000).toInt(),weather==IslandWeather.Kind.STORM,
-                roofBuilt=state.houseStage>=3,bridgeBuilt=state.bridgeBuilt&&state.active!=IslandSandbox.Task.CROSS)
+                roofBuilt=state.houseStage>=3,bridgeBuilt=state.bridgeBuilt&&state.active!=IslandSandbox.Task.CROSS,
+                bridgeOccupied=onUsableDeck)
             if(wear!=state.wear)state=state.copy(wear=wear)
         }
         if(encounter!=null&&now-encounterAt>=7500L)encounter=null
@@ -590,7 +595,7 @@ class RenderLoop(private val context:Context,private val lockScreenActive:()->Bo
         }
         fieldTime+=dt
         if(active)sandboxWake+=dt
-        val fordApproach=state.bridgeBuilt&&!state.bridgeReady&&
+        val bridgeDetour=state.bridgeBuilt&&!state.bridgeReady&&
             (zone==HouseZone.RIVER||goal==HouseZone.RIVER)&&transferring
         val targetRaw=if(lockScreen)RoomPoint(0f,6.1f) else if(returning)seaDock else spot.point
         val boatPermission=state.canLaunch&&zone==HouseZone.SEA&&((task?.needsBoat==true&&!rain&&!unboarded)||returning)
@@ -877,7 +882,7 @@ class RenderLoop(private val context:Context,private val lockScreenActive:()->Bo
         val emojiMode=when {
             !homeVisible||!active||lockScreen -> IslandActionEmoji.Mode.OFF
             sleeping -> IslandActionEmoji.Mode.SLEEP
-            fordApproach -> IslandActionEmoji.Mode.DETOUR
+            bridgeDetour -> IslandActionEmoji.Mode.DETOUR
             refuge!=null -> IslandActionEmoji.Mode.SHELTER
             finished -> IslandActionEmoji.Mode.SUCCESS
             returning -> IslandActionEmoji.Mode.RETURN

@@ -14,11 +14,13 @@ internal object IslandDurability {
         val bridgeClosed get()=bridge>=BRIDGE_WEAR_MAX
         val axeDull get()=axe>=AXE_HITS_MAX
 
-        fun weather(dtMs:Int,storm:Boolean,roofBuilt:Boolean,bridgeBuilt:Boolean):Wear {
+        fun weather(dtMs:Int,storm:Boolean,roofBuilt:Boolean,bridgeBuilt:Boolean,bridgeOccupied:Boolean=false):Wear {
             val wet=dtMs.coerceIn(0,200)*(if(storm)3 else 1)
             if(wet==0)return this
             val roofNext=if(roofBuilt)(roof+wet).coerceAtMost(ROOF_WEAR_MAX)else roof
-            val bridgeNext=if(bridgeBuilt)(bridge+wet).coerceAtMost(BRIDGE_WEAR_MAX)else bridge
+            // Do not close a usable deck under the resident during an active crossing.
+            val bridgeMax=if(bridgeOccupied&&!bridgeClosed) BRIDGE_WEAR_MAX-1 else BRIDGE_WEAR_MAX
+            val bridgeNext=if(bridgeBuilt)(bridge+wet).coerceAtMost(bridgeMax)else bridge
             return if(roofNext==roof&&bridgeNext==bridge)this else copy(roof=roofNext,bridge=bridgeNext)
         }
 

@@ -558,7 +558,7 @@ class MainActivity : Activity() {
             (anchor.current?.let(::zoneLabel)?:words("未記録","Not recorded"))+" ・ "+
             (anchor.destination?.let{words("目的地：","Destination: ")+zoneLabel(it)}?:words("目的地なし","No destination"))
         section.addView(mapHint)
-        label(section,words("対岸の探索には橋が必要です。浅瀬は目印です。","Exploring the far bank requires a bridge. The shallows are a landmark.")+
+        label(section,words("対岸へ歩いて渡るには完成した橋が必要です。浅瀬と飛び石は渡れません。","A usable bridge is required to reach the far bank on foot. The shallows and stepping stones are not walkable crossings.")+
             (if(s.bridgeBuilt&&!s.bridgeReady)words(" 橋は修理待ち。"," Bridge closed for repair.")else ""),12f,muted)
         val dwelling=when{
             s.upgraded->words("増築した小屋","Extended cabin")

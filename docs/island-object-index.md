@@ -33,10 +33,10 @@ Preview 13 のブロック造形は [無人島の造形規格](island-art-direct
 | 庭・畑 | 熟した野菜 | 育った状態・収穫の合図 | 生育後・収穫段階 | Kotlin: BlockIslandProps / crop | P13ブロック造形・単体確認 |
 | 庭・畑 | じょうろ | 水やりの道具 | 水やりの場面 | Kotlin: BlockIslandProps / water_can | P13ブロック造形・単体確認 |
 | 庭・牧場 | 羊 | 以前の牧場にいる動物 | Preview 11では描画停止（造形は保持） | Kotlin: IslandProps / sheep | 新規・形状確認 |
-| 庭・牧場 | 鶏 | 以前の牧場にいる動物 | Preview 11では描画停止（造形は保持） | Kotlin: IslandProps / hen | 新規・形状確認 |
-| 庭・牧場 | 水桶 | 動物の水飲み場 | 牧場の場面 | Kotlin: IslandProps / water_trough | 新規・形状確認 |
-| 庭・牧場 | 牛・餌 | 牛の一時脱走と帰還 | 初回の畑サイクル後または島の暮らしのプレビュー | Kotlin: IslandProps / IslandCow | 当たり判定をシミュレーションで確認、実機未確認 |
-| 庭・牧場 | 状態つき柵 | 無傷・ひび・隙間・補修の表示 | 牛がいる時 | Kotlin: IslandProps / IslandCow | 柵の通過条件をテスト、実機未確認 |
+| 庭・西の牧場 | 鶏 | 奥の区画を歩き回る（最大4羽） | 餌やり実績で増える | Kotlin: IslandProps / hen と IslandCow | 牧区・個体間隔の回帰テスト、実機未確認 |
+| 庭・西の牧場 | 水桶 | 牛区画の門寄りに配置、牛と住民の通路から外す | 牧場の場面 | Kotlin: IslandProps / water_trough と IslandCow | 描画と当たり判定の座標を共有、実機未確認 |
+| 庭・西の牧場 | 牛・餌 | 牛の一時脱走と帰還。広い手前区画に最大3頭、門前に餌やり地点 | 既存の牧場出現条件・餌やり実績 | Kotlin: IslandProps / IslandCow | 牧区・状態保存・経路の回帰テスト、実機未確認 |
+| 庭・西の牧場 | 状態つき柵 | 外郭5.65×5.00（従来の約2.6倍）。無傷・ひび・隙間・補修、牛・鶏の仕切り | 牛がいる時 | Kotlin: IslandProps / IslandCow | 乾いた原っぱ・門・仕切りの回帰テスト、実機未確認 |
 | 庭・自然観察 | 巣箱 | 鳥を眺める場所の目印 | 庭、鳥は初回観察後の晴天時 | Kotlin: IslandProps / nest_box | 新規・形状確認 |
 | 庭・自然観察 | 観察瓶 | 自然観察の小道具 | 自然観察の場面 | Kotlin: IslandProps / observation_jar | 新規・形状確認 |
 | 森・遊び | 的 | 遊びの目標物 | 設定を有効にした日の散歩・森プレビュー | Kotlin: IslandProps / target | 新規・形状確認 |

@@ -16,7 +16,7 @@ class IslandRiverTest {
         assertTrue(source.d>54f&&source.elevation>.6f)
         assertTrue(CrescentCoast.land(center(source),source.d))
     }
-    @Test fun newBankFootprintsAreNeverWalkableButBridgeAndFordRemain(){
+    @Test fun waterFootprintsAreNotWalkableAndOnlyABuiltBridgeOpens(){
         val without=IslandNavigation.Terrain(IslandSandbox.start(19L))
         val with=IslandNavigation.Terrain(IslandSandbox.start(19L).copy(bridgeStage=2))
         for(r in IslandRiver.extensions){
@@ -27,7 +27,8 @@ class IslandRiverTest {
             assertFalse(without.safe(p))
         }
         fun local(d:Float)=IslandNavigation.world(HouseZone.RIVER,RoomPoint(1.05f,d))
-        assertTrue(without.safe(local(IslandNavigation.FORD_D)))
+        assertFalse(without.safe(local(IslandNavigation.FORD_D)))
+        assertFalse(with.safe(local(IslandNavigation.FORD_D)))
         assertFalse(without.safe(local(IslandNavigation.BRIDGE_D)))
         assertTrue(with.safe(local(IslandNavigation.BRIDGE_D)))
     }

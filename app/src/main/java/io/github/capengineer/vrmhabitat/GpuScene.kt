@@ -10,6 +10,9 @@ import kotlin.math.*
 /** GLES2 flat geometry renderer. Mesh buffers are uploaded only on model changes. */
 class GpuScene {
     private val islandSightline=IslandSightline()
+    private val islandTreeCamera=IslandTreeCamera()
+    private var treeFadeUniform=-1
+    private val surfaceTrees=ArrayList<IslandTreeCamera.Obstacle>()
     private val cabinAvoidance=CinematicCamera.CabinAvoidance()
     private val islandActorFollow=IslandActorFollow()
     private var modelProgram=0
@@ -95,9 +98,16 @@ class GpuScene {
             """precision mediump float; varying vec3 vNorm; varying vec3 vColor; varying vec3 vEmission;
             varying vec3 vHabitatPos; varying vec3 vWorld; varying float vDepth;
             uniform vec4 uTorch; uniform vec4 uIslandFog;
-            uniform int uStyle; uniform float uLight;
+            uniform int uStyle; uniform float uLight; uniform float uTreeFade;
             ${WorldLookShader.surface}
-            void main(){vec3 n=normalize(vNorm);if(!gl_FrontFacing)n=-n;
+            void main(){
+              // Stable screen-door coverage keeps opaque depth and does not touch blend state.
+              if(uTreeFade>0.0){
+                vec2 cell=mod(floor(gl_FragCoord.xy),4.0);
+                float coverage=mod((cell.x+cell.y*4.0)*9.0,16.0);
+                if((coverage+0.5)/16.0<uTreeFade)discard;
+              }
+              vec3 n=normalize(vNorm);if(!gl_FrontFacing)n=-n;
               vec3 c=clamp(vColor,0.0,1.0);
               vec3 base=pow(c,vec3(2.2));
               vec3 l=normalize(vec3(-0.55,0.65,0.85));
@@ -149,6 +159,7 @@ class GpuScene {
         worldLookUniform=glGetUniformLocation(modelProgram,"uWorldLook")
         torchUniform=glGetUniformLocation(modelProgram,"uTorch")
         fogUniform=glGetUniformLocation(modelProgram,"uIslandFog")
+        treeFadeUniform=glGetUniformLocation(modelProgram,"uTreeFade")
         contactProgram=program(
             """attribute vec2 aPos; varying vec2 uv; void main(){gl_Position=vec4(aPos,0.0,1.0);uv=aPos*0.5+0.5;}""",
             """precision mediump float; varying vec2 uv; uniform vec2 uPoint; uniform float uAspect;
@@ -275,7 +286,8 @@ class GpuScene {
         }
         if(oldSurface==(surface!=null)&&habitatKey==key&&bareHabitat==bare&&bridgeVisible==bridgeBuilt&&blockTerrain==sandboxWorld&&shownCaveStage==cStage&&cabinCache==cabinKey)return
         initRoom()
-        val roomMesh=(if(surface!=null)BlockIslandMeshes.surface(bridgeBuilt,cabinZone,cabinX) else if(sandboxWorld&&zone==HouseZone.HIDDEN_GROVE)IslandCave.hiddenGrove() else if(sandboxWorld&&zone==HouseZone.CAVE)IslandCave.expansion(cStage) else if(sandboxWorld)BlockIslandMeshes.mesh(zone,bridgeBuilt) else null)?:when(zone){
+        surfaceTrees.clear()
+        val roomMesh=(if(surface!=null)BlockIslandMeshes.surface(bridgeBuilt,cabinZone,cabinX,surfaceTrees) else if(sandboxWorld&&zone==HouseZone.HIDDEN_GROVE)IslandCave.hiddenGrove() else if(sandboxWorld&&zone==HouseZone.CAVE)IslandCave.expansion(cStage) else if(sandboxWorld)BlockIslandMeshes.mesh(zone,bridgeBuilt) else null)?:when(zone){
             HouseZone.CAVE->IslandCave.inside()
             HouseZone.MOUNTAIN->mergeField(RoomMeshes.outdoor(zone),IslandCave.mountainGate())
             HouseZone.LIVING->RoomMeshes.themed(style)
@@ -520,6 +532,37 @@ class GpuScene {
                 Matrix.multiplyMM(vp,0,p,0,view,0)
             }
         }else islandSightline.reset()
+        var fadeTree:IslandTreeCamera.Adjustment?=null
+        // Keep the intended bearing when the view ray meets a tree; only then
+        // consider an offset. Retain the terrain lift already applied above.
+        if(sandbox!=null&&landscapeCenter!=null&&!lockScreen&&!high&&!reclined&&bedside<.01f){
+            val ex=-(view[0]*view[12]+view[1]*view[13]+view[2]*view[14])
+            val ey=-(view[4]*view[12]+view[5]*view[13]+view[6]*view[14])
+            val ez=-(view[8]*view[12]+view[9]*view[13]+view[10]*view[14])
+            val fx=room.actor.x*xRange;val fy=actorY+.40f*size;val fz=-distance
+            val adjust=islandTreeCamera.advance(fieldTime,
+                IslandSightline.Point(ex/xRange+landscapeCenter.x,(ey-floor)/yRange,-ez+landscapeCenter.d),
+                IslandSightline.Point(room.actor.x+landscapeCenter.x,(fy-floor)/yRange,distance+landscapeCenter.d),
+                surfaceTrees)
+            if(adjust.fade>0f)fadeTree=adjust
+            val q=adjust.inward
+            if(q>0f || adjust.side!=0f || adjust.up!=0f){
+                val ax=ex+(fx-ex)*q+adjust.side*xRange
+                val az=ez+(fz-ez)*q
+                val ground=IslandTerrain.worldHeight(ax/xRange+landscapeCenter.x,-az+landscapeCenter.d)
+                val ay=maxOf(ey+(fy-ey)*q+adjust.up*yRange,floor+(ground+.32f)*yRange)
+                val reach=kotlin.math.hypot(fx-ex,fz-ez).coerceAtLeast(1f)
+                val tx=if(orbit!=null)glanceX else ex-view[2]*reach
+                val ty=if(orbit!=null)glanceY else ey-view[6]*reach
+                val tz=if(orbit!=null)glanceZ else ez-view[10]*reach
+                Matrix.setLookAtM(view,0,ax,ay,az,tx+(fx-tx)*q,ty+(fy-ty)*q,tz+(fz-tz)*q,0f,1f,0f)
+                // Slightly widen on approach to avoid filling the viewport with the resident.
+                val lens=(1f+(if(orbit!=null)(orbit.lensWide-1f)*orbit.blend else 0f))*(1f+q*.58f)
+                Matrix.frustumM(p,0,camera.left*lens,camera.right*lens,camera.bottom*lens,camera.top*lens,near,far)
+                Matrix.multiplyMM(vp,0,p,0,view,0)
+            }
+        }else islandTreeCamera.reset()
+
         // This is separate from terrain lifting so a high nearby roof never causes a
         // cliff-sized camera jump. Prefer a wide shoulder shot; draw a roof-off cutaway
         // only while the camera ray actually intersects the cabin.
@@ -655,7 +698,7 @@ class GpuScene {
         initRoom();Matrix.setIdentityM(m,0);Matrix.translateM(m,0,0f,floor,0f);Matrix.scaleM(m,0,xRange,yRange,1f)
         val backdrop=islandCenter
         if(backdrop!=null)Matrix.translateM(m,0,-backdrop.x,0f,backdrop.d)
-        drawMesh(roomVbo,roomVertices,identityPalette,0,light)
+        drawMesh(roomVbo,roomVertices,identityPalette,0,light,tree=fadeTree)
         if(drawFog)glUniform4f(fogUniform,0f,0f,0f,0f)
         if(backdrop!=null&&!lockScreen&&islandFootprints.isNotEmpty())
             drawIslandFootprints(islandFootprints,backdrop,floor,xRange,yRange,light)
@@ -1455,7 +1498,7 @@ class GpuScene {
         drawMesh(mesh.first,mesh.second,identityPalette,0,light)
     }
 
-    private fun drawMesh(id:Int,count:Int,palette:FloatArray,style:Int,light:Float,blink:Float=0f){
+    private fun drawMesh(id:Int,count:Int,palette:FloatArray,style:Int,light:Float,blink:Float=0f,tree:IslandTreeCamera.Adjustment?=null){
         if(count<=0)return
         Matrix.multiplyMM(mvp,0,vp,0,m,0)
         glUniformMatrix4fv(glGetUniformLocation(modelProgram,"uMvp"),1,false,mvp,0)
@@ -1478,7 +1521,16 @@ class GpuScene {
                 glVertexAttribPointer(blinkNormAttr,3,GL_FLOAT,false,24,12)
             }
         }
-        glDrawArrays(GL_TRIANGLES,0,count)
+        val first=tree?.fadeFirst?:-1
+        val faded=tree?.fadeCount?:0
+        if(tree!=null&&first>=0&&faded>0&&first+faded<=count){
+            if(first>0)glDrawArrays(GL_TRIANGLES,0,first)
+            glUniform1f(treeFadeUniform,tree.fade)
+            glDrawArrays(GL_TRIANGLES,first,faded)
+            glUniform1f(treeFadeUniform,0f)
+            val end=first+faded
+            if(end<count)glDrawArrays(GL_TRIANGLES,end,count-end)
+        }else glDrawArrays(GL_TRIANGLES,0,count)
         if(useBlink){
             glDisableVertexAttribArray(blinkPosAttr)
             if(blinkNormAvailable)glDisableVertexAttribArray(blinkNormAttr)

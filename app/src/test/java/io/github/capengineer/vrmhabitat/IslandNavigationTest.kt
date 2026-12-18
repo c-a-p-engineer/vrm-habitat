@@ -5,19 +5,19 @@ import org.junit.Test
 
 class IslandNavigationTest {
     private val blank=IslandSandbox.start(123L)
-    @Test fun riverDryWithoutBridgeUsesFordOrBankEnd() {
-        val t=IslandNavigation.Terrain(blank)
+    @Test fun riverHasNoOnFootRouteAcrossFormerFordOrAroundEitherEnd() {
         fun at(x:Float,d:Float)=IslandNavigation.world(HouseZone.RIVER,RoomPoint(x,d))
-        assertFalse(t.safe(at(1.05f,7.90f)))
-        assertTrue(t.safe(at(1.05f,6f)))
-        val path=t.route(at(.10f,8f),at(2.3f,8f))
-        assertTrue(path.size>=3)
-        assertTrue(path.zipWithNext().all{(a,b)->t.clear(a,b)})
-        val hasCrossing=path.zipWithNext().any{(a,b)->
-            (a.x-at(1.03f,0f).x)*(b.x-at(1.03f,0f).x)<=0f&&
-                (a.d-at(0f,6f).d)*(b.d-at(0f,6f).d)<=.015f
+        for(state in listOf(blank,blank.copy(bridgeStage=1),blank.copy(bridgeStage=2,
+            wear=blank.wear.copy(bridge=IslandDurability.BRIDGE_WEAR_MAX)))){
+            val t=IslandNavigation.Terrain(state)
+            assertFalse(t.safe(at(1.05f,IslandNavigation.FORD_D)))
+            assertFalse(t.safe(at(1.05f,IslandNavigation.BRIDGE_D)))
+            for(d in listOf(6f,7.9f,10.5f)){
+                val west=at(-.3f,d);val east=at(2.7f,d)
+                assertTrue("outbound with bridge unavailable at $d",t.route(west,east).isEmpty())
+                assertTrue("return with bridge unavailable at $d",t.route(east,west).isEmpty())
+            }
         }
-        assertTrue("missing dry ford passage: $path",hasCrossing)
     }
     @Test fun bridgeEnablesStraightWalkAndSeaOnlyAllowsSkiffLane() {
         val t=IslandNavigation.Terrain(blank.copy(bridgeStage=2))
@@ -70,16 +70,15 @@ class IslandNavigationTest {
         fail("journey never arrived")
     }
 
-    @Test fun farBankExcursionUsesBridgeInBothDirectionsAndFordWhenDamaged() {
+    @Test fun farBankExcursionUsesBridgeInBothDirectionsAndStopsWhenDamaged() {
         val open=IslandNavigation.Terrain(blank.copy(bridgeStage=2))
-        val closed=IslandNavigation.Terrain(blank)
+        val closed=IslandNavigation.Terrain(blank.copy(bridgeStage=2,wear=blank.wear.copy(bridge=IslandDurability.BRIDGE_WEAR_MAX)))
         fun at(x:Float,d:Float)=IslandNavigation.world(HouseZone.RIVER,RoomPoint(x,d))
         val home=at(-.30f,7.40f)
         val lookout=IslandNavigation.FAR_BANK_LOOKOUT
         assertTrue(lookout.d>IslandNavigation.BRIDGE_D+3f)
         val far=at(lookout.x,lookout.d)
         val bridge=listOf(at(-.15f,IslandNavigation.BRIDGE_D),at(2.39f,IslandNavigation.BRIDGE_D))
-        val ford=listOf(at(.44f,IslandNavigation.FORD_D),at(2.19f,IslandNavigation.FORD_D))
         fun has(route:List<RoomPoint>,segment:List<RoomPoint>)=route.zipWithNext().any{a->listOf(a.first,a.second)==segment}
         val out=open.route(home,far)
         assertTrue(out.all{open.safe(it)})
@@ -88,9 +87,24 @@ class IslandNavigationTest {
         assertTrue(back.zipWithNext().all{(a,b)->open.clear(a,b)})
         assertTrue(has(back,bridge.reversed()))
         val damaged=closed.route(far,home)
-        assertTrue(damaged.zipWithNext().all{(a,b)->closed.clear(a,b)})
-        assertTrue(has(damaged,ford.reversed()))
+        assertTrue(damaged.isEmpty())
+        assertTrue(closed.route(home,far).isEmpty())
     }
+    @Test fun strandedReturnHoldsResidentInPlaceWithoutTeleporting(){
+        val damaged=blank.copy(bridgeStage=2,wear=blank.wear.copy(bridge=IslandDurability.BRIDGE_WEAR_MAX))
+        val terrain=IslandNavigation.Terrain(damaged)
+        val from=IslandNavigation.FAR_BANK_LOOKOUT
+        val journey=IslandJourney()
+        val baseline=journey.snap(HouseZone.RIVER,from)
+        assertTrue(terrain.safe(IslandNavigation.world(HouseZone.RIVER,from)))
+        repeat(100){
+            val blocked=journey.advance(terrain,HouseZone.RIVER,HouseZone.GARDEN,from,.08f)
+            assertTrue(blocked.blocked)
+            assertEquals(baseline.center,blocked.center)
+            assertEquals(baseline.actor,blocked.actor)
+        }
+    }
+
     @Test fun bridgeReadyStopsUsingFordEvenOutsideTheFarBankTarget(){
         val t=IslandNavigation.Terrain(blank.copy(bridgeStage=2))
         val a=IslandNavigation.world(HouseZone.RIVER,RoomPoint(.48f,6f))
@@ -142,7 +156,7 @@ class IslandNavigationTest {
         val open=IslandNavigation.Terrain(blank.copy(bridgeStage=2))
         fun r(x:Float,d:Float)=IslandNavigation.world(HouseZone.RIVER,RoomPoint(x,d))
         assertFalse(open.canStep(r(.20f,IslandNavigation.FORD_D),r(1.05f,IslandNavigation.FORD_D)))
-        assertTrue(open.canStep(r(1.05f,IslandNavigation.FORD_D),r(.30f,IslandNavigation.FORD_D)))
+        assertFalse(open.canStep(r(1.05f,IslandNavigation.FORD_D),r(.30f,IslandNavigation.FORD_D)))
         assertTrue(open.clear(r(-.15f,IslandNavigation.BRIDGE_D),r(2.39f,IslandNavigation.BRIDGE_D)))
         assertFalse(open.safe(r(1.02f,IslandNavigation.BRIDGE_D+.585f)))
         assertFalse(open.canStep(r(1.02f,IslandNavigation.BRIDGE_D),r(1.02f,IslandNavigation.BRIDGE_D+.77f)))

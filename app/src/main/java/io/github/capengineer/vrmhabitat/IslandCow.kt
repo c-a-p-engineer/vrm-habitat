@@ -3,15 +3,17 @@ package io.github.capengineer.vrmhabitat
 import kotlin.math.*
 
 internal object IslandCow {
-    const val LEFT=3.55f
-    const val RIGHT=7.35f
-    const val FRONT=9.50f
-    const val BACK=12.35f
-    const val GATE=4.95f
-    const val HALF_GAP=.38f
-    const val PARTITION=11.28f
-    const val TROUGH_X=6.71f
-    const val TROUGH_D=9.87f
+    // Garden's west meadow: stay west of the fields, pond and both waterways.
+    // Local bounds are shared by rendering, navigation and location indicators.
+    const val LEFT=-9.40f
+    const val RIGHT=-3.75f
+    const val FRONT=8.65f
+    const val BACK=13.65f
+    const val GATE=-6.05f
+    const val HALF_GAP=.43f
+    const val PARTITION=11.63f
+    const val TROUGH_X=-5.05f
+    const val TROUGH_D=9.14f
     const val TROUGH_WIDTH=.48f
     const val TROUGH_DEPTH=.27f
     const val MAX_VISITS=4
@@ -20,16 +22,17 @@ internal object IslandCow {
     fun journeyFeed(s:State)=s.copy(feedVisits=(s.feedVisits+1).coerceAtMost(MAX_VISITS))
     fun herdSize(visits:Int)=1+(if(visits>=2)1 else 0)+(if(visits>=4)1 else 0)
     fun henCount(visits:Int)=when{visits>=4->4;visits>=2->3;visits>=1->2;else->0}
-    private val cattlePads=listOf(Point(3.98f,10.53f),Point(6.12f,10.59f))
-    private val chickenPads=listOf(Point(4.02f,11.79f),Point(4.94f,11.82f),Point(5.88f,11.81f),Point(6.81f,11.79f))
+    private val cattlePads=listOf(Point(-8.20f,10.21f),Point(-4.56f,10.52f))
+    private val chickenPads=listOf(Point(-8.19f,12.30f),Point(-6.88f,13.06f),
+        Point(-5.68f,12.35f),Point(-4.61f,13.01f))
     /** Stable identity + bounded roaming per slot; no random walk can cross a divider or an open gate. */
     fun animals(visits:Int,time:Float):List<Animal>{
         val seconds=if(time.isFinite())time.toDouble() else 0.0
         fun roam(slot:Point,i:Int,hen:Boolean):Animal{
             val step=if(hen)4.1 else 8.3
             val phase=((seconds/step)+i*.37).rem(2.0)*PI
-            val at=Point(slot.x+sin(phase).toFloat()*(if(hen).24f else .20f),
-                slot.d+cos(phase).toFloat()*(if(hen).19f else .21f))
+            val at=Point(slot.x+sin(phase).toFloat()*(if(hen).30f else .36f),
+                slot.d+cos(phase).toFloat()*(if(hen).26f else .31f))
             val yaw=(atan2(cos(phase),-sin(phase))*180.0/PI).toFloat()
             return Animal(if(hen)"hen" else "block_cow",at,yaw,(.22f+.78f*abs(cos(phase).toFloat())).coerceAtMost(1f))
         }
@@ -37,7 +40,7 @@ internal object IslandCow {
             chickenPads.take(henCount(visits)).mapIndexed{i,p->roam(p,i+2,true)}
     }
     const val COW_RADIUS=.235f
-    const val FEED_D=10.27f
+    const val FEED_D=FRONT+.86f
     enum class Fence { SOUND, CRACKED, HOLE, PATCHED }
     enum class Phase(val ms:Long,val fence:Fence) {
         GRAZE(6200,Fence.SOUND), BUMP(2400,Fence.SOUND), CRACK(2100,Fence.CRACKED), OPEN(1050,Fence.HOLE),

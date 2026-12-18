@@ -37,6 +37,22 @@ class IslandPastureTest {
         }
         assertNotNull(IslandProps.mesh("hen"))
     }
+    @Test fun enlargedMeadowHasDryClearInteriorBeforePlacingFence() {
+        assertTrue((IslandCow.RIGHT-IslandCow.LEFT)*(IslandCow.BACK-IslandCow.FRONT)>24f)
+        val state=IslandSandbox.start(55).copy(site=IslandSandbox.Site.GARDEN,houseStage=3,upgraded=true,
+            cultivation=IslandCultivation.State(List(3){IslandCultivation.Plot(true)}))
+        val bare=IslandNavigation.Terrain(state)
+        val fenced=IslandNavigation.Terrain(state,IslandCow.Fence.SOUND)
+        fun world(x:Float,d:Float)=IslandNavigation.world(HouseZone.GARDEN,RoomPoint(x,d))
+        for(i in 0..24)for(j in 0..20){
+            val x=IslandCow.LEFT+(IslandCow.RIGHT-IslandCow.LEFT)*i/24f
+            val d=IslandCow.FRONT+(IslandCow.BACK-IslandCow.FRONT)*j/20f
+            assertTrue("pasture must be usable meadow: x=$x d=$d",bare.safe(world(x,d)))
+        }
+        // Each paddock has an uninterrupted lane in which several animals can move.
+        for(d in listOf((IslandCow.FRONT+IslandCow.PARTITION)/2f,(IslandCow.PARTITION+IslandCow.BACK)/2f))
+            assertTrue(fenced.clear(world(IslandCow.LEFT+.4f,d),world(IslandCow.RIGHT-.4f,d)))
+    }
     @Test fun approachDoesNotCutThroughPondFieldsOrClosedFence() {
         val zone=HouseZone.GARDEN
         val state=IslandSandbox.start(55).copy(site=IslandSandbox.Site.GARDEN,houseStage=3,
