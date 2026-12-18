@@ -32,7 +32,7 @@ internal object BlockIslandMeshes {
             emissive=requireNotNull(body.emissive)+IntArray(bridge.triangleCount))
     }
     /** One mesh for all open-air views; no per-region ground overlap/cut. */
-    fun surface(includeBridge:Boolean,cabinZone:HouseZone?,cabinX:Float?):Geometry {
+    fun surface(includeBridge:Boolean,cabinZone:HouseZone?,cabinX:Float?, collectTrees:MutableList<IslandTreeCamera.Obstacle>?=null):Geometry {
         val world=Build()
         world.crescentSurface()
         fun append(g:Geometry, anchor:RoomPoint){
@@ -45,7 +45,9 @@ internal object BlockIslandMeshes {
             world.emit.addAll((g.emissive?:IntArray(g.triangleCount)).toList())
         }
         for(zone in FieldTravel.regions){
-            val local=Build(omitLand=true,cabinX=cabinX?.takeIf{zone==cabinZone})
+            val at=IslandSurface.origin(zone)
+            val vertexBase=world.xyz.size/3
+            val local=Build(omitLand=true,cabinX=cabinX?.takeIf{zone==cabinZone},treeSink=collectTrees?.let { list -> { box -> list.add(box.shift(at,vertexBase)); Unit } })
             when(zone){
                 HouseZone.SEA->local.hills(HouseZone.SEA)
                 HouseZone.GARDEN->local.garden()
@@ -54,7 +56,7 @@ internal object BlockIslandMeshes {
                 HouseZone.MOUNTAIN->local.mountain()
                 else->Unit
             }
-            append(local.done(),IslandSurface.origin(zone))
+            append(local.done(),at)
         }
         world.riverConnections()
         if(includeBridge)append(CppLife.bridge(),IslandSurface.origin(HouseZone.RIVER))
@@ -92,7 +94,7 @@ internal object BlockIslandMeshes {
         fun cross(b:V)=V(y*b.z-z*b.y,z*b.x-x*b.z,x*b.y-y*b.x)
         fun normal():V {val l=sqrt(x*x+y*y+z*z).coerceAtLeast(.0000001f);return V(x/l,y/l,z/l)}
     }
-    private class Build(val omitLand:Boolean=false,val cabinX:Float?=null,val collectOnly:Boolean=false) {
+    private class Build(val omitLand:Boolean=false,val cabinX:Float?=null,val collectOnly:Boolean=false,val treeSink:((IslandTreeCamera.Obstacle)->Unit)?=null) {
         val obstacles=ArrayList<IslandNavigation.Footprint>()
         fun foot(x:Float,d:Float,w:Float,deep:Float){if(collectOnly)obstacles.add(IslandNavigation.Footprint(x,d,w*.5f,deep*.5f))}
         fun solid(x:Float,y:Float,d:Float,w:Float,h:Float,deep:Float,col:Int,edge:Float){
@@ -175,11 +177,20 @@ internal object BlockIslandMeshes {
         }
         fun tree(x:Float,d:Float,s:Float,c:Int,conifer:Boolean=false){
             if(cabinX!=null&&kotlin.math.abs(x-cabinX)<(if(d<9.00f).64f else 2.08f)+.65f*s&&d in (8.30f-.55f*s)..(11.80f+.55f*s))return
+            val first=xyz.size/3
             solid(x,0f,d,.24f*s,1.25f*s,.28f*s,0xa7795d,.033f*s)
             block(x-.06f*s,.72f*s,d,.81f*s,.46f*s,.74f*s,shade(c,.9f),.069f*s)
             block(x+.17f*s,if(conifer)1.10f*s else .98f*s,d-.055f*s,.92f*s,.44f*s,.86f*s,c,.083f*s)
             block(x-.10f*s,1.36f*s,d+.12f*s,.62f*s,.39f*s,.57f*s,shade(c,1.07f),.076f*s)
             if(conifer)block(x-.094f*s,1.72f*s,d+.12f*s,.37f*s,.31f*s,.34f*s,shade(c,1.12f),.045f*s)
+            treeSink?.let { add ->
+                val count=xyz.size/3-first; if(count==0)return@let
+                add(IslandTreeCamera.Obstacle(x,d,.12f*s,.14f*s,0f,1.25f*s,false,first,count))
+                add(IslandTreeCamera.Obstacle(x-.06f*s,d,.405f*s,.37f*s,.72f*s,1.18f*s,true,first,count))
+                val y=(if(conifer)1.10f else .98f)*s
+                add(IslandTreeCamera.Obstacle(x+.17f*s,d-.055f*s,.46f*s,.43f*s,y,y+.44f*s,true,first,count))
+                add(IslandTreeCamera.Obstacle(x-.10f*s,d+.12f*s,.31f*s,.285f*s,1.36f*s,1.75f*s,true,first,count))
+            }
         }
         fun plant(x:Float,d:Float,tone:Int=0xeebf82,h:Float=.32f){
             block(x,0f,d,.042f,h,.05f,0x6aa273,.009f)
@@ -441,3 +452,4 @@ internal object BlockIslandMeshes {
         fun done()=Geometry(xyz.toFloatArray(),colors.toIntArray(),normals=normals.toFloatArray(),emissive=emit.toIntArray())
     }
 }
+

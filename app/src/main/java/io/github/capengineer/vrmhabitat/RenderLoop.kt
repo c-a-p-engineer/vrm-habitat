@@ -148,7 +148,7 @@ class RenderLoop(private val context:Context,private val lockScreenActive:()->Bo
             else->RoomPoint(0f,7.16f)
         }
         vignette=IslandVignettes.Run(event,localPoint,1f)
-        finishedTask=null;encounter=null;boarOrigin=null;leisure=null;islandRefuge=null;returningFromGrove=false
+        finishedTask=null;encounter=null;boarOrigin=null;leisure=null;returningFromGrove=false
         nav.clear();worldJourney.snap(displayZone,localPoint);lastSurface=IslandSurface.origin(displayZone)
         fieldTime=0f;houseGait=RoomGait();footprints.clear()
         director.select(Action.AUTO);autoCamera.manual();cinema.reset();schedule()
