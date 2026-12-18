@@ -21,19 +21,17 @@ class IslandFarBankTest {
             assertEquals(HouseZone.RIVER,stop.zone)
             assertEquals(point,stop.point)
             assertTrue(bank.contains(point))
-            for(t in listOf(open,damaged)){
-                val d=if(t===open)IslandNavigation.BRIDGE_D else IslandNavigation.FORD_D
-                val crossing=world(RoomPoint(1.20f,d))
-                for((a,b) in listOf(home to world(point),world(point) to home)){
-                    val route=t.route(a,b)
-                    assertTrue(route.size>=3)
-                    assertEquals(a,route.first())
-                    assertEquals(b,route.last())
-                    assertTrue(route.zipWithNext().all{(p,q)->t.clear(p,q)})
-                    assertTrue(route.zipWithNext().any{(p,q)->
-                        p.d==crossing.d&&q.d==crossing.d&&crossing.x in minOf(p.x,q.x)..maxOf(p.x,q.x)
-                    })
-                }
+            val crossing=world(RoomPoint(1.20f,IslandNavigation.BRIDGE_D))
+            for((a,b) in listOf(home to world(point),world(point) to home)){
+                assertTrue("closed bridge is not bypassed via stones", damaged.route(a,b).isEmpty())
+                val route=open.route(a,b)
+                assertTrue(route.size>=3)
+                assertEquals(a,route.first())
+                assertEquals(b,route.last())
+                assertTrue(route.zipWithNext().all{(p,q)->open.clear(p,q)})
+                assertTrue(route.zipWithNext().any{(p,q)->
+                    p.d==crossing.d&&q.d==crossing.d&&crossing.x in minOf(p.x,q.x)..maxOf(p.x,q.x)
+                })
             }
         }
     }
