@@ -8,7 +8,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: android-preview27-vrm-parse-smoke
+  group: android-preview27-vrm-import-ci
   cancel-in-progress: true
 
 jobs:
@@ -150,15 +150,15 @@ jobs:
           openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -in "$private/release.tar" -out "$zipdir/release.tar.enc" -pass "file:$private/passphrase"
           cat > "$private/public.pem" <<'KEY'
           -----BEGIN PUBLIC KEY-----
-          MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAu10hjcrUza5WK6xPM1ft
-          74RJuiID0f2Oqu2FWh2BJZlC3b+eOYBccexYppLderVMeAoIxpGdQHbCmrHPA5fZ
-          4l4q+7swVInDl6UyTuPDf6+SNJ0gT2xfz1MzNNVyLHlk7jy9NZyKw5NiYevYjZRO
-          TjGaM7NT7T2RFfIFo7XtKXlG22sCFzvHNwtXBLGAl2nhEflxWSlSxlTrRKE+hDvF
-          NbIhNDI1ZNrRI3TuBpP5aqPnSH65gxIpX8nnIzYL7cPO3R8dG2llRvokI+sMdNgJ
-          jIKlm3QLwIGOSASVV2uNZs46BG9e3feqnMnrCFdOLcY+h4P+XVgA5E79Z5NZn+PL
-          tvpjMMNy2s6dFsxsmhWBM+RAu8MtVbwiL9QMkLqJ/hWf9PhShMpHYziXpzHpm5uY
-          o4whXORngvr2Rrk4+H0lG1HuM+Af7zFlB664Jf+VzGxoVGOJ5QPCBPV1BBZZwgNi
-          pwfavBoEIIsSp3g9rjelIoYg7ZSdMPx6FixLC8ZuS5OTAgMBAAE=
+          MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAiAwAjaD6R0X4cvpQ+wzC
+          LA76zesa1EqhM0s+kVYHnpZUxgZ5Xyw785MlF0/yhqj7v6/5nkIp2/Ym22+JIT+M
+          Tij7OfeUy22I5cSAvYcCU/nVMX1BZcnZsbpBQ7VCW4zM+cTKZTCDbuYMelxNpUiI
+          wIdzQs9HpRIyFtaDlj0cLs08XgjpXGno3RVA+gVpsQdyrwfW/YmQgXyRzpV0MF/4
+          NIaxEgH6zK9Un/vqaiOE9ya+08j1JDoYHQ0XznXcyFLae3EnOSx6y9AWjEi5OJPz
+          LAzabv+nuPkaElH2dOs7s/S69bd7Mlq4uZqPYFMfa32EHp+YFh9zrxbp0UCeH430
+          fGE27dneiKQ0gb6moUV79hIOybaDVjBsbm/BfGlZixGVlJpciVjPfSidhR31QCNR
+          nkEX29h2xHVOc+ChTtlDsmGCoT7xEzPo09CwENBUzz7fumOHaJgAJNAkEW0b7sbP
+          vPH9ok5d9u8w4zcyL72Gjpxiz79ePbsvXM6WOlCpChVrAgMBAAE=
           -----END PUBLIC KEY-----
           KEY
           openssl pkeyutl -encrypt -pubin -inkey "$private/public.pem" -pkeyopt rsa_padding_mode:oaep -pkeyopt rsa_oaep_md:sha256 -in "$private/passphrase" -out "$zipdir/passphrase.enc"
