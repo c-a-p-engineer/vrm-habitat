@@ -342,7 +342,19 @@ class GpuScene {
     }
     private fun uploadMesh(g:Geometry,bufferId:Int):Int{
         val a=g.xyz
-        val b=buffer(g.triangleCount*60)
+        // Keep native staging bounded; the vertex layout and the VBO remain the same.
+        val chunked=g.triangleCount>16_384
+        val b=buffer(minOf(g.triangleCount,16_384)*60)
+        var writtenBytes=0
+        fun flush(){
+            val size=b.position()*4
+            b.flip()
+            glBufferSubData(GL_ARRAY_BUFFER,writtenBytes,size,b)
+            writtenBytes+=size
+            b.clear()
+        }
+        glBindBuffer(GL_ARRAY_BUFFER,bufferId)
+        if(chunked)glBufferData(GL_ARRAY_BUFFER,g.triangleCount*240,null,GL_STATIC_DRAW)
         for(i in 0 until g.triangleCount){
             val k=i*9
             val ux=a[k+3]-a[k];val uy=a[k+4]-a[k+1];val uz=a[k+5]-a[k+2]
@@ -362,8 +374,11 @@ class GpuScene {
                 val e=g.emissive?.get(i)?:0
                 b.put(Color.red(e)/255f);b.put(Color.green(e)/255f);b.put(Color.blue(e)/255f)
             }
+            if(chunked&&!b.hasRemaining())flush()
         }
-        b.position(0);glBindBuffer(GL_ARRAY_BUFFER,bufferId);glBufferData(GL_ARRAY_BUFFER,b.capacity()*4,b,GL_STATIC_DRAW)
+        if(chunked){if(b.position()>0)flush()}else{
+            b.position(0);glBufferData(GL_ARRAY_BUFFER,b.capacity()*4,b,GL_STATIC_DRAW)
+        }
         glBindBuffer(GL_ARRAY_BUFFER,0)
         check(glGetError()==GL_NO_ERROR){"GPU model upload failed"}
         return g.triangleCount*3

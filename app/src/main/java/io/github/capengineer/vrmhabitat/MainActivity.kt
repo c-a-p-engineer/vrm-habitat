@@ -280,7 +280,7 @@ class MainActivity : Activity() {
                 label(section,words("標準のキャラ質感","Character finish"),17f,ink,true);gap(section,10)
                 chips(section,if(jp())listOf("アニメ調","マット","光沢","フラット") else listOf("Toon","Matte","Gloss","Flat"),scene.style.ordinal,2){update(scene.copy(style=MaterialStyle.entries[it]))}
                 label(section,words("明るい補助光と滑らかな陰影。VRMのテクスチャは未対応です。","Soft fill light and smooth normals. VRM textures are not supported yet."),12f,muted)
-                gap(section,12);label(section,words("読み込み上限：64 MiB／25万三角形／25万頂点","Import limits: 64 MiB / 250k triangles / 250k vertices"),12f,muted)
+                gap(section,12);label(section,words("最大64 MiB／35万三角形／35万頂点。メモリの空き容量によって変わります。","Up to 64 MiB / 350k triangles / 350k vertices, depending on memory."),12f,muted)
             }
         }
     }
@@ -354,7 +354,7 @@ class MainActivity : Activity() {
                     runOnUiThread {
                         if (!isDestroyed && !isFinishing) {
                             result.fold(::show) { e ->
-                                status.text = words("読み込み失敗：", "Load failed: ") + (e.message?.take(160) ?: "")
+                                status.text = importFailure(e)
                             }
                             setBusy(false)
                         }
@@ -363,6 +363,23 @@ class MainActivity : Activity() {
             }
             .setNegativeButton(android.R.string.cancel, null)
             .show()
+    }
+    private fun importFailure(e:Throwable):String {
+        val detail=when(e){
+            is VrmImportBudget.Exceeded->words(e.localized(true),e.localized(false))
+            is OutOfMemoryError->words("端末のメモリが足りません。軽量版を試してください。","Not enough device memory. Try a lighter model.")
+            is java.io.IOException->words("ファイルを開くか保存できません。アクセス権と空き容量を確認してください。","Couldn't open or save the file. Check access and free storage.")
+            else->when(e.message){
+                "VRM 0.x or 1.0 extension required","GLB 2.0 header required"->
+                    words("VRM 0.xまたはVRM 1.0のファイルを選んでください。","Choose a VRM 0.x or VRM 1.0 file.")
+                "Truncated GLB header","Truncated GLB data","Extra bytes after declared GLB length","Invalid GLB length"->
+                    words("ファイルの長さが合いません。元のファイルを取り直してください。","The file length is incorrect. Get a fresh copy.")
+                "Only triangle primitives supported","Unsupported accessor (sparse or wrong type)"->
+                    words("この形状形式には未対応です。通常の三角形メッシュとして再出力してください。","This mesh layout is unsupported. Re-export as a regular triangle mesh.")
+                else->words("未対応または破損したVRMです。","Unsupported or malformed VRM.")
+            }
+        }
+        return words("読み込み失敗：","Import failed: ")+detail
     }
     private fun show(g:Geometry){
         render.model(g);hasModel=true;apply.isEnabled=true;apply.alpha=1f
@@ -380,7 +397,7 @@ class MainActivity : Activity() {
         status.text=words("読み込み中…","Reading…")
         worker.execute{
             val result=runCatching{ModelStore.select(applicationContext,uri){n->runOnUiThread{if(!isDestroyed){progress.isIndeterminate=n>100;progress.progress=n.coerceAtMost(100);status.text=if(n>100)words("3D形状を解析中…","Parsing 3D geometry…") else words("読み込み中 ","Reading ")+n+"%"}}}}
-            runOnUiThread{if(!isDestroyed&&!isFinishing){result.fold({show(it)},{status.text=words("読み込み失敗：","Import failed: ")+(it.message?.take(160)?:words("未対応または破損","Unsupported or malformed"))});setBusy(false)}}
+            runOnUiThread{if(!isDestroyed&&!isFinishing){result.fold({show(it)},{status.text=importFailure(it)});setBusy(false)}}
         }
     }
     override fun onResume(){

@@ -6,7 +6,7 @@ Kotlin 2.0.21, AGP 8.7.3, Gradle 8.9, JDK 17, SDK 35/min 26, OpenGL ES 2.0.
 Procedural block meshes, seed-based action planning, a separate island save, and offline island notes are documented in [Preview 13 scope](preview13-island.md), [object catalog](island-object-index.md), and [offline notes](resident-news.md). The following v0.4.0 section is historical.
 
 ## v0.4.0
-- VrmGeometry: bounded GLB/static transforms, 64 MiB/250k triangles/250k processed vertices/4096 nodes/depth 128; embedded positions/indices; import progress and specific cap errors.
+- VrmGeometry: GLB 2.0 with VRM 0.x/1.0; hard ceilings 64 MiB file, 4 MiB JSON, 350,000 triangles, 350,000 processed vertices, 4,096 nodes and primitives, depth below 128. The selected scene's mesh instances count individually. Large models can still be refused based on estimated heap usage and current device headroom. Normalization arrays are allocated from actual triangle counts; GPU upload stages the base vertex stream in chunks of at most 3.75 MiB. The VBO itself stays full-size. Limit, unsupported format, truncation, and storage errors are reported at import; the previous selection is kept when import is rejected before saving.
 - ModelStore: validate then atomic private replacement.
 - GpuScene: VBO uploaded once per model, depth testing, imported smooth normals with face-normal fallback, front fill, linear-space additive emissive material factor, four styles; approximate rest-space humanoid GPU skinning with 22 matrices, no arbitrary inverse bind pose or textures. OpenGL ES 2.0 shader and EGL context verified only by device runbook.
 - RenderLoop: dedicated EGL thread; shared preview/wallpaper lifecycle; stop frame scheduling when hidden; target 30 FPS.
