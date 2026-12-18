@@ -34,7 +34,7 @@ internal object BlockIslandMeshes {
     /** One mesh for all open-air views; no per-region ground overlap/cut. */
     fun surface(includeBridge:Boolean,cabinZone:HouseZone?,cabinX:Float?):Geometry {
         val world=Build()
-        world.block(-3f,-.28f,25f,87f,.28f,80f,0x9dbd83,.14f)
+        world.crescentSurface()
         fun append(g:Geometry, anchor:RoomPoint){
             val normals=requireNotNull(g.normals)
             for(i in g.xyz.indices step 3){
@@ -47,7 +47,7 @@ internal object BlockIslandMeshes {
         for(zone in FieldTravel.regions){
             val local=Build(omitLand=true,cabinX=cabinX?.takeIf{zone==cabinZone})
             when(zone){
-                HouseZone.SEA->local.sea()
+                HouseZone.SEA->local.hills(HouseZone.SEA)
                 HouseZone.GARDEN->local.garden()
                 HouseZone.FOREST->local.forest()
                 HouseZone.RIVER->local.river()
@@ -115,6 +115,42 @@ internal object BlockIslandMeshes {
         fun top(a:Float,b:Float,c:Float,e:Float,y:Float,da:Float,db:Float,col:Int){
             quad(V(a,y,-da),V(b,y,-da),V(e,y,-db),V(c,y,-db),col)
         }
+        fun crescentSurface(){
+            // Clip edge cells into triangles based on one signed coast model. Vertices outside
+            // the shore taper beneath the ocean, keeping the shore continuous and the horizon empty.
+            top(-160f,160f,-160f,160f,-.017f,-92f,170f,0x4c91b1)
+            val cell=1.10f
+            fun shoreHeight(x:Float,d:Float):Float {
+                val v=CrescentCoast.signed(x,d)
+                return if(v<0f)(v*2.6f).coerceAtLeast(-.62f) else 0f
+            }
+            fun p(x:Float,d:Float)=V(x,shoreHeight(x,d),-d)
+            for(ix in 0..79)for(id in 0..69){
+                val x=CrescentCoast.minX+ix*cell;val d=CrescentCoast.minD+id*cell
+                val q=x+cell*.5f;val r=d+cell*.5f
+                if(CrescentCoast.signed(q,r)>-.105f){
+                    quad(p(x,d),p(x+cell,d),p(x+cell,d+cell),p(x,d+cell),CrescentCoast.groundTint(q,r))
+                }
+                if(CrescentCoast.waterTint(q,r)!=0x4c91b1){
+                    top(x,x+cell,x,x+cell,-.003f,d,d+cell,CrescentCoast.waterTint(q,r))
+                }
+                if(ix%3==0&&id%2==0&&CrescentCoast.signed(q,r) in -.095f..-.048f){
+                    block(q,.009f,r,.49f,.004f,.058f,0xb0d1cb,.012f)
+                }
+            }
+            for((i,a) in CrescentCoast.reefCenters.withIndex()){
+                solid(a.x,-.15f,a.d,1.1f+(i%3)*.33f,.60f+(i%3)*.36f,.96f,0x85959b,.13f)
+                block(a.x-.23f,.014f,a.d+.47f,1.28f,.007f,.097f,0xc1ddd6,.018f)
+                block(a.x+.44f,-.03f,a.d-.49f,.54f,.37f,.59f,0x9aabac,.088f)
+            }
+            // Separate coastal cave facade, intentionally not a through-land corridor.
+            val s=CrescentCoast.seaCaveMouth
+            block(s.x-.74f,-.06f,s.d,.55f,1.23f,.66f,0x879498,.071f)
+            block(s.x+.74f,-.06f,s.d,.56f,1.18f,.68f,0x819398,.079f)
+            block(s.x,.92f,s.d,1.58f,.45f,.63f,0x829295,.094f)
+            block(s.x,.03f,s.d-.29f,1.01f,.94f,.07f,0x243d46,.039f)
+            block(s.x,.007f,s.d+.38f,1.16f,.07f,.94f,0xa4a69e,.052f)
+        }
         fun land(col:Int){if(!omitLand)block(0f,-.27f,15.8f,20f,.27f,30.2f,col,.08f)}
         fun patches(colors:IntArray,offset:Float=0f){
             for(i in 0..15){
@@ -138,6 +174,20 @@ internal object BlockIslandMeshes {
             block(x,h*.82f,d,.132f,.11f,.125f,tone,.027f)
             block(x,h*.82f+.11f,d,.062f,.018f,.06f,0xffe4aa,.014f)
         }
+        fun flowerClump(x:Float,d:Float,hue:Int,variant:Int){
+            for(i in -1..1){
+                val dx=x+i*.093f
+                val depth=d+if(i==0).046f else -.049f
+                plant(dx,depth,if(i==0)hue else shade(hue,if(i<0).91f else 1.05f),
+                    .105f+((i+variant+5)%3)*.035f)
+            }
+        }
+        fun shrub(x:Float,d:Float,zone:HouseZone){
+            val y=IslandTerrain.height(zone,x,d)
+            solid(x,y-.012f,d,.45f,.28f,.36f,0x5f9974,.053f)
+            block(x-.099f,y+.155f,d+.028f,.287f,.20f,.26f,0x83ac79,.055f)
+            block(x+.122f,y+.099f,d-.045f,.258f,.151f,.285f,0x71a575,.047f)
+        }
         fun garden(){
             land(0x9dbd83)
             if(omitLand&&!collectOnly){
@@ -157,6 +207,11 @@ internal object BlockIslandMeshes {
             }
             for(i in 0..9)for(s in listOf(-1f,1f))plant(s*(2.34f+(i%3)*.22f),4.35f+i*.74f,
                 if(i%2==0)0xe7ad9f else 0xf0ce84,.17f+(i%4)*.039f)
+            // Plant beds remain outside the main walk, pond and construction footprints.
+            for(i in 0..4)flowerClump(1.42f+(i%2)*.22f,5.22f+i*.26f,
+                listOf(0xedae9e,0xf0db85,0xe3acbd)[i%3],i)
+            for(i in 0..4)flowerClump(-1.51f-(i%2)*.18f,6.81f+i*.23f,
+                listOf(0xeecf8d,0xf0b29b,0xd9b7d5)[i%3],i+1)
             // Yard fixtures are scenery only; actual house/fence/animal construction is injected by renderer.
             if(!omitLand) for(i in 0..11)block(-2.52f+i*.46f,0f,12.1f,.17f,.60f+(i%4)*.035f,.15f,0xd8b69a,.024f)
             if(!omitLand) for(y in listOf(.20f,.42f))block(0f,y,12.1f,5.50f,.080f,.095f,0xe1c5a2,.016f)
@@ -171,12 +226,40 @@ internal object BlockIslandMeshes {
                 tree(x,d,.81f+(i%6)*.12f,if(i%3==0)0x598e7b else 0x70a184,i%3!=0)
                 if(i%3!=0)solid(s*(1.92f+(i%3)*.23f),-.025f,d+.41f,.38f,.15f,.33f,0x9aa293,.05f)
             }
+            for((x,d) in listOf(-1.98f to 6.27f,2.18f to 7.57f,-2.13f to 10.33f,2.53f to 11.00f))
+                shrub(x,d,HouseZone.FOREST)
+            for((i,stem) in IslandBamboo.stems.withIndex()){
+                val w=stem.radius*2f
+                solid(stem.x,0f,stem.d,w,stem.h,w,stem.hue,stem.radius*.48f)
+                if(collectOnly)continue
+                for(j in 1..5){
+                    val y=stem.h*j/6f
+                    block(stem.x,y,stem.d,w*1.26f,.028f,w*1.26f,if(j%2==0)0xc3cb75 else 0x527e46,.018f)
+                    if(j<3)continue
+                    val dir=if((j+i)%2==0)1f else -1f
+                    val a=V(stem.x,y+.018f,-stem.d)
+                    val b=V(stem.x+dir*.19f,y+.104f,-stem.d+.055f)
+                    val tip=V(stem.x+dir*(.39f+(i%3)*.06f),y+.125f,-stem.d+.17f)
+                    val c=V(stem.x+dir*.22f,y+.071f,-stem.d+.206f)
+                    quad(a,c,tip,b,0x789d4c)
+                    quad(a,b,tip,c,0x526f3f)
+                }
+            }
             patches(intArrayOf(0x719b7f,0x8db389,0x92ac80))
         }
         fun riverConnections(){
             for((i,reach) in IslandRiver.extensions.withIndex()){
                 val a=reach.start;val b=reach.end
                 val slope=b.elevation-a.elevation
+                if(slope>.13f){
+                    // Exposed spring rock supports the falling water ribbon instead of a background-only mountain.
+                    val trim=.36f
+                    val low=.006f
+                    quad(V(a.bank.left-trim,low,-a.d),V(a.bank.left,a.elevation-.012f,-a.d),
+                        V(b.bank.left,b.elevation-.012f,-b.d),V(b.bank.left-trim,low,-b.d),0x97a6a0)
+                    quad(V(a.bank.right,a.elevation-.012f,-a.d),V(a.bank.right+trim,low,-a.d),
+                        V(b.bank.right+trim,low,-b.d),V(b.bank.right,b.elevation-.012f,-b.d),0xa5b3aa)
+                }
                 quad(V(a.bank.left,a.elevation,-a.d),V(a.bank.right,a.elevation,-a.d),
                     V(b.bank.right,b.elevation,-b.d),V(b.bank.left,b.elevation,-b.d),
                     if(slope>.13f)0x9ad8de else if(i%3==0)0x69b8b9 else 0x61aeb4)
@@ -220,41 +303,81 @@ internal object BlockIslandMeshes {
         }
         fun sea(){
             land(0xdbba8b)
-            if(omitLand)block(0f,.004f,-4.06f,41f,.015f,8f,0x65a8b9,.05f)
-            else block(0f,.004f,21.63f,20f,.015f,18.37f,0x65a8b9,.05f)
-            if(omitLand)block(0f,.004f,15.14f,12f,.015f,5.4f,0x65a8b9,.05f)
-            block(0f,.020f,14.22f,if(omitLand)12f else 20f,.009f,3.24f,0x85c6bf,.045f)
-            for(i in 0..22){
-                val x=-8.4f+i*.78f;val d=12.75f+sin(i*.91f)*.24f
-                block(x,.029f,d,.58f+(i%3)*.13f,.009f,.077f,if(i%4==0)0xf7eed1 else 0xc1e0d4,.014f)
+            if(!omitLand)hills(HouseZone.SEA)
+            val shore=IslandNavigation.SHORE_D
+            val west=IslandTerrain.BEACH_WEST
+            val back=IslandTerrain.COVE_BACK
+            val edge=IslandTerrain.OCEAN_EDGE
+            // A continuous sea occupies the fore-shore and east horizon. No distant silhouettes on it.
+            if(omitLand){
+                top(-145f,165f,-145f,165f,.013f,-110f,0f,0x599fba)
+                top(edge,165f,edge,165f,.013f,0f,shore,0x579fb8)
+                top(edge,165f,edge,165f,.013f,back,IslandTerrain.OCEAN_NORTH,0x579fb8)
             }
-            for(i in 0..4)solid(-3.16f+i*.26f,.027f,22f+i*.57f,2.3f-i*.24f,.48f-i*.07f,1.85f,0x91aa91,.09f)
-            for(i in 0..4)solid(2.09f+i*.18f,.026f,24.6f+i*.26f,1.25f-i*.12f,.31f-i*.045f,1.35f,0x86a69a,.08f)
+            if(omitLand)return
+            val outer=10f
+            for(i in 0 until 5){
+                val near=shore+(back-shore)*i/5f
+                val far=shore+(back-shore)*(i+1)/5f
+                val tone=intArrayOf(0x8bcbc0,0x70bbb9,0x65aeb5,0x5ca5b5,0x579fb8)[i]
+                top(west,outer,west,outer,.018f,near,far,tone)
+            }
+            // Pale dry sand and darker sand under the foam; the paths and dock keep established positions.
+            top(-6.25f,14.5f,-6.25f,17.99f,.006f,3.25f,10.65f,0xdfc390)
+            top(-6.25f,17.99f,-6.25f,17.99f,.007f,10.65f,11.72f,0xd6b486)
+            top(-6.25f,17.99f,-6.25f,17.99f,.008f,11.72f,shore,0xc8a788)
+            for(i in 0..22){
+                val x=-5.81f+i*.88f
+                val d=shore+.09f+sin(i*.91f)*.10f
+                block(x,.020f,d,.68f+(i%3)*.13f,.007f,.065f,if(i%4==0)0xf7eed1 else 0xc7e3d9,.012f)
+            }
+            for(i in 0..18){
+                val x=-5.69f+i*1.06f
+                val d=13.23f+sin(i*.64f)*.16f+(i%3)*.12f
+                block(x,.019f,d,.41f+(i%4)*.16f,.006f,.05f,0xaad8d1,.014f)
+            }
+            for(i in 0..4){
+                val x=5.15f+i*2.35f
+                val d=15.36f+(i%2)*.44f
+                block(x,.020f,d,1.14f,.005f,.042f,0x95cbcf,.012f)
+            }
             for(s in listOf(-1f,1f))for(i in 0..3)
-                solid(s*(1.97f+i*.37f),-.023f,7.8f+i*.82f,.20f,.10f,.21f,if(i%2==0)0xd7ad91 else 0xe8cead,.049f)
+                solid(s*(1.97f+i*.37f),.003f,7.8f+i*.82f,.20f,.078f,.21f,if(i%2==0)0xd7ad91 else 0xe8cead,.049f)
         }
         fun mountain(){
             land(0xadb6a0)
             hills(HouseZone.MOUNTAIN)
-            if(omitLand){
-                for(shelf in IslandTerrain.massif)block(shelf.x,shelf.floor,shelf.d,shelf.w,shelf.height,shelf.depth,shelf.color,.36f)
-            }else{
-                for(i in 0..6){
-                    val x=-8.4f+i*2.76f;val d=19.0f+(i%2)*1.6f
-                    for(j in 0..4){
-                        val w=3.8f-j*.64f;val h=.68f+(i%3)*.11f
-                        val col=if(j>=3)0xdfe7e6 else if(j%2==0)0x899d9c else 0x9baaa4
-                        solid(x+(j-2)*.16f,j*h,d+j*.24f,w,h,2.9f-j*.35f,col,.10f)
-                    }
+            for(s in listOf(-1f,1f))for(i in 0..5){
+                val x=s*(if(s<0f)5.25f+(i%3)*.42f else 1.92f+(i%3)*.37f);val d=6.4f+i*1.02f
+                val y=IslandTerrain.height(HouseZone.MOUNTAIN,x,d)
+                solid(x,y-.19f,d,.72f,.53f+(i%2)*.22f,.81f,0x96a497,.11f)
+                if(i%2==0)block(x-.04f,y+.33f,d,.63f,.097f,.72f,0xcfddd2,.10f)
+                if(s>0f&&i%3==0)tree(x+s*.57f,d+.47f,.79f,0x6f9784,true)
+            }
+            // Trail pavers are painted into the slope; the coloured faces and actor lift use one height function.
+            val path=IslandTerrain.summitPath
+            path.zipWithNext().forEach{(a,b)->
+                val n=ceil(IslandNavigation.distance(a,b)/.24f).toInt()
+                val run=IslandNavigation.distance(a,b)
+                val ox=(b.d-a.d)/run*.22f;val od=(a.x-b.x)/run*.22f
+                fun tread(t:Float,side:Float):V{
+                    val x=a.x+(b.x-a.x)*t+ox*side
+                    val d=a.d+(b.d-a.d)*t+od*side
+                    return V(x,IslandTerrain.height(HouseZone.MOUNTAIN,x,d)+.012f,-d)
+                }
+                for(i in 0 until n){
+                    val from=i.toFloat()/n;val to=(i+1).toFloat()/n
+                    quad(tread(from,1f),tread(to,1f),tread(to,-1f),tread(from,-1f),
+                        if(i%3==0)0xb6b299 else 0xa7aa93)
                 }
             }
-            for(s in listOf(-1f,1f))for(i in 0..5){
-                val x=s*(1.92f+(i%3)*.37f);val d=6.4f+i*1.02f
-                solid(x,-.06f,d,.72f,.40f+(i%2)*.22f,.81f,0x96a497,.11f)
-                if(i%2==0)block(x-.04f,.34f,d,.63f,.097f,.72f,0xcfddd2,.10f)
-                if(i%3==0)tree(x+s*.57f,d+.47f,.79f,0x6f9784,true)
-            }
-            // Visible mouth past the established approach waypoint. Props and rewards are not pre-placed.
+            val summit=IslandTerrain.summit
+            val cairnX=summit.x-.48f
+            val y=IslandTerrain.height(HouseZone.MOUNTAIN,cairnX,summit.d)
+            foot(cairnX,summit.d,.32f,.31f)
+            block(cairnX,y-.12f,summit.d,.33f,.25f,.30f,0x748684,.045f)
+            block(cairnX+.012f,y+.13f,summit.d,.24f,.16f,.23f,0x93a29a,.032f)
+            block(cairnX-.017f,y+.29f,summit.d+.012f,.14f,.14f,.15f,0xc5d0c6,.026f)
             mouth(0f,11.82f,1.04f)
         }
         fun hills(zone:HouseZone){
@@ -262,7 +385,18 @@ internal object BlockIslandMeshes {
                 val edges=listOf(V(hill.x+hill.radiusX,0f,-hill.d),V(hill.x,0f,-hill.d-hill.radiusD),
                     V(hill.x-hill.radiusX,0f,-hill.d),V(hill.x,0f,-hill.d+hill.radiusD))
                 val center=V(hill.x,hill.height,-hill.d)
-                for(i in edges.indices)tri(center,edges[i],edges[(i+1)%4],shade(hill.color,.94f+i*.025f))
+                fun radial(v:V,r:Float)=V(center.x+(v.x-center.x)*r,center.y*(1-r),center.z+(v.z-center.z)*r)
+                for(i in edges.indices){
+                    val a=edges[i];val b=edges[(i+1)%4]
+                    if(hill.height<1f){tri(center,a,b,shade(hill.color,.94f+i*.025f));continue}
+                    tri(center,radial(a,.19f),radial(b,.19f),shade(0xcad2ca,.94f+i*.025f))
+                    val layer=listOf(.19f,.42f,.71f,1f)
+                    for(j in 0 until layer.lastIndex){
+                        val inner=layer[j];val outer=layer[j+1]
+                        val color=intArrayOf(0xa4b2aa,0x8d9f97,0x97aa87)[j]
+                        quad(radial(a,inner),radial(a,outer),radial(b,outer),radial(b,inner),shade(color,.94f+i*.025f))
+                    }
+                }
             }
         }
         fun mouth(x:Float,d:Float,s:Float){

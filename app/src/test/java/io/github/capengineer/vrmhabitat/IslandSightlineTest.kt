@@ -34,12 +34,42 @@ class IslandSightlineTest {
         guide.reset()
         assertEquals(0f,guide.advance(3f,eye,head){_,_->0f},0f)
     }
-    @Test fun largeMassifStaysBeyondEveryWalkableHill() {
-        val worldD=IslandSurface.origin(HouseZone.MOUNTAIN).d
-        val face=IslandTerrain.massif.minOf{worldD+it.d-it.depth/2f}
-        assertTrue(face>55f)
-        assertTrue(IslandTerrain.massif.maxOf{it.floor+it.height}>8f)
-        assertTrue(IslandTerrain.hills(HouseZone.MOUNTAIN).maxOf{it.height}<=.32f)
-        assertEquals(0f,IslandTerrain.worldHeight(0f,face),0f)
+    @Test fun summitSupportsResidentAndCameraOnSameMesh(){
+        val summit=IslandTerrain.summit
+        val world=IslandNavigation.world(HouseZone.MOUNTAIN,summit)
+        val height=IslandTerrain.height(HouseZone.MOUNTAIN,summit.x,summit.d)
+        assertTrue(height>3f)
+        assertEquals(height,IslandTerrain.worldHeight(world.x,world.d),.0001f)
+        assertTrue(IslandTerrain.summitPath.zipWithNext().all{(a,b)->
+            IslandTerrain.height(HouseZone.MOUNTAIN,b.x,b.d)>=IslandTerrain.height(HouseZone.MOUNTAIN,a.x,a.d)
+        })
+        val mesh=BlockIslandMeshes.surface(false,null,null)
+        assertTrue(mesh.xyz.indices.step(3).any{i->
+            kotlin.math.abs(mesh.xyz[i]-world.x)<.0001f&&
+                kotlin.math.abs(mesh.xyz[i+1]-height)<.0001f&&
+                kotlin.math.abs(mesh.xyz[i+2]+world.d)<.0001f
+        })
+        val state=IslandSandbox.start(17L).copy(active=IslandSandbox.Task.LOOK_BIRDS)
+        assertEquals(summit,IslandSandbox.target(state).point)
+        val nav=IslandNavigation.Terrain(state)
+        val from=IslandNavigation.world(HouseZone.MOUNTAIN,RoomPoint(0f,5.68f))
+        val route=nav.route(from,world)
+        assertTrue("summit must be reachable, got $route",route.size>=2)
+        assertEquals(world,route.last())
+        assertTrue(route.zipWithNext().all{(a,b)->nav.clear(a,b)})
+    }
+    @Test fun beachIsSandUntilSurfAndSeaOpensEastWithoutOffshoreRocks(){
+        val state=IslandSandbox.start(17L)
+        val nav=IslandNavigation.Terrain(state)
+        val coast=IslandSurface.origin(HouseZone.SEA)
+        assertTrue(nav.safe(RoomPoint(coast.x,coast.d+12.30f)))
+        assertFalse(nav.safe(RoomPoint(coast.x,coast.d+13.15f)))
+        assertTrue(nav.safe(RoomPoint(coast.x-.40f,coast.d+13.15f),boat=true))
+        assertFalse(nav.safe(RoomPoint(coast.x+20f,coast.d+14f)))
+        assertTrue(IslandTerrain.openSea(240f,14f))
+        val beach=requireNotNull(BlockIslandMeshes.mesh(HouseZone.SEA))
+        assertTrue(beach.colors.any{(it and 0xffffff)==0xdfc390})
+        assertTrue(beach.colors.any{(it and 0xffffff)==0x8bcbc0})
+        assertFalse(beach.xyz.indices.step(3).any{i->beach.xyz[i+2]<-13f&&beach.xyz[i+1]>.09f})
     }
 }

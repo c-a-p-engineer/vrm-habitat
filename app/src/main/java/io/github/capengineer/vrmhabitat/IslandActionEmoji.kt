@@ -6,15 +6,21 @@ internal class IslandActionEmoji {
     private var lastTask: IslandSandbox.Task? = null
     private var lastMode = Mode.OFF
     private var lastSince = 0L
+    private var lastPlace: HouseZone? = null
 
-    fun sample(now: Long, task: IslandSandbox.Task?, mode: Mode): SpeechCue? {
+    fun sample(now: Long, task: IslandSandbox.Task?, mode: Mode, place: HouseZone? = null): SpeechCue? {
         val identity = if (mode == Mode.WORK || mode == Mode.TRAVEL) task else null
-        if (lastMode != mode || lastTask != identity || now < lastSince) {
+        val area = place.takeIf { mode==Mode.TRAVEL || mode==Mode.WORK }
+        if (lastMode != mode || lastTask != identity || lastPlace != area || now < lastSince) {
             lastMode = mode
             lastTask = identity
+            lastPlace = area
             lastSince = now
         }
-        val label = icon(mode, identity) ?: return null
+        val action = icon(mode, identity) ?: return null
+        val placeCue = IslandResidentStatus.placeEmoji(area).orEmpty()
+        val combo = if (mode==Mode.TRAVEL) action+placeCue else placeCue+action
+        val label = if(glyphCount(combo)>0) combo else action
         val age = now - lastSince
         if (age >= SHOW_MS) return null
         return SpeechCue(label, (.94f * minOf(1f, (SHOW_MS - age) / 320f)).coerceIn(0f, .94f))
@@ -22,7 +28,7 @@ internal class IslandActionEmoji {
 
     companion object {
         const val SHOW_MS = 1650L
-        private val approvedGlyphs = "💤🌉👣☔✨🚣🌳🪓🪵🎣🍽🔥🐄🌿🌱🏠🔨⛏🐦🎈🛠🧭🐗💨🐝💢♥❤❗💡🫧🌧🏃🐟🌊🦀⚡🪨🌸".codePoints().toArray().toSet()
+        private val approvedGlyphs = "💤🌉👣☔✨🚣🌳🪓🪵🎣🍽🔥🐄🌿🌱🏠🔨⛏🐦🎈🛠🧭🐗💨🐝💢♥❤❗💡🫧🌧🏃🐟🌊🦀⚡🪨🌸🌲🏞⛰🎋🏹🐔".codePoints().toArray().toSet()
 
         /** Return 0 unless the entire world bubble consists of 1–3 known emoji. */
         fun glyphCount(text: String): Int {
@@ -53,10 +59,15 @@ internal class IslandActionEmoji {
             Mode.TRAVEL -> "👣"
             Mode.WORK -> when (task?.name) {
                 "CHOP", "MAKE_AXE", "MEND_AXE" -> "🌳🪓"
+                "GATHER_BAMBOO" -> "🎋🪓"
                 "BRANCH", "HAUL_LOGS", "SAW_PLANKS", "CUT_STAKES", "DRIFTWOOD" -> "🪵"
                 "FISH", "BOAT_FISH" -> "🎣"
+                "EXPLORE_SEA_CAVE" -> "🚣🪨"
                 "EAT" -> "🍽️"
-                "FIRST_FIRE", "BUILD_HEARTH", "BUILD_STOVE", "COOK_FISH" -> "🔥"
+                "MAKE_BOW" -> "🪵🏹"
+                "GATHER_CRAB" -> "🦀"
+                "GATHER_BIRD" -> "🐦"
+                "FIRST_FIRE", "BUILD_HEARTH", "BUILD_STOVE", "COOK_FISH", "COOK_GAME" -> "🔥"
                 "FEED_COW" -> "🐄🌿"
                 "GATHER_GRASS", "DRY_HAY", "GATHER_LEAVES", "DRY_LEAVES", "FIBER" -> "🌿"
                 "PLANT", "FARM", "FORAGE" -> "🌱"

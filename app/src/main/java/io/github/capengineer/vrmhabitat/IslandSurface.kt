@@ -8,9 +8,9 @@ import kotlin.math.hypot
 internal object IslandSurface {
     val anchors = mapOf(
         HouseZone.SEA to RoomPoint(0f,0f),
-        HouseZone.GARDEN to RoomPoint(-12f,12f),
+        HouseZone.GARDEN to RoomPoint(-17f,12f),
         HouseZone.FOREST to RoomPoint(-21f,23f),
-        HouseZone.RIVER to RoomPoint(11f,23f),
+        HouseZone.RIVER to RoomPoint(-12f,24f),
         HouseZone.MOUNTAIN to RoomPoint(-5f,40f),
         HouseZone.CAVE to RoomPoint(7f,40f),
     )

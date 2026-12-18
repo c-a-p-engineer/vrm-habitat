@@ -18,6 +18,8 @@ internal data class ActivityPose(
     val reaction: ReactionIcon? = null,
     val chop: IslandChopMotion.Frame? = null,
     val carryLogs:Boolean=false,
+    val vignetteCrouch:Float=0f,
+    val vignetteCheer:Boolean=false,
 )
 
 /** The resident plays an inexpensive local best-of-seven simulation. Its

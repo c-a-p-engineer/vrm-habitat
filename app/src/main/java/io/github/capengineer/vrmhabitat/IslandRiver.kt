@@ -20,25 +20,33 @@ internal object IslandRiver {
         Reach(creekRow(i,width),creekRow(i+1,width))
     }
     val toSea=listOf(
-        row(4.32f,15.35f,2.70f,.031f),
-        row(5.65f,16.60f,2.23f),
-        row(7.75f,18.25f,1.75f),
-        row(10.28f,21.17f,1.58f),
-        row(11.80f,23.26f,1.33f),
+        row(-8.05f,20.80f,1.45f,-.008f),
+        row(-9.75f,21.72f,1.20f),
+        row(-10.42f,23.19f,1.36f),
+        row(-11.13f,24.61f,1.35f),
         creek.first().start
     ).zipWithNext(::Reach)
     val toSource=listOf(
         creek.last().end,
-        row(8.69f,53.24f,1.08f),
-        row(7.17f,55.80f,.92f),
-        row(5.14f,57.71f,.82f),
-        row(3.17f,59.65f,.75f,.025f),
-        row(2.40f,60.30f,.72f,.055f),
-        row(1.20f,60.58f,.56f,.51f),
-        row(.65f,60.83f,.49f,1.89f),
-        row(.58f,61.07f,.42f,1.907f)
+        row(-14.20f,54.20f,1.02f),
+        row(-12.26f,55.40f,.92f),
+        row(-10.10f,56.06f,.84f),
+        row(-8.70f,56.32f,.71f,.045f),
+        row(-7.77f,56.49f,.60f,.28f),
+        row(-7.15f,56.68f,.48f,.72f)
     ).zipWithNext(::Reach)
-    val extensions=toSea+toSource
+    // Garden watershed: spring → pond → ocean. The renderer and land mask share these reaches.
+    private val garden=IslandSurface.origin(HouseZone.GARDEN)
+    val gardenStream=listOf(
+        row(-7.80f,19.65f,.58f,-.008f),
+        row(-9.85f,19.80f,.44f,.014f),
+        row(-11.62f,19.96f,.39f,.014f),
+        row(garden.x+IslandNavigation.POND_X,garden.d+IslandNavigation.POND_D,.48f,.014f),
+        row(-14.24f,21.30f,.40f,.014f),
+        row(-14.50f,22.93f,.34f,.021f),
+        row(-14.98f,24.29f,.29f,.052f)
+    ).zipWithNext(::Reach)
+    val extensions=toSea+toSource+gardenStream
     fun isExtensionWater(p:RoomPoint,padding:Float):Boolean=extensions.any {
         val bank=it.bank(p.d)
         bank!=null&&p.x>=bank.left-padding&&p.x<=bank.right+padding

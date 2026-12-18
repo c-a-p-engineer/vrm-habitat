@@ -115,7 +115,7 @@ class MainActivity : Activity() {
         val header=line()
         val title=column();label(title,"VRM HABITAT",22f,ink,true);label(title,words("小さな住人、あなただけの世界","A little world of your own"),12f,muted)
         header.addView(title,LinearLayout.LayoutParams(0,-2,1f))
-        header.addView(txt("PREVIEW 13",12f,muted).apply{gravity=Gravity.CENTER;background=rounded(panel,10);setPadding(dp(10),dp(8),dp(10),dp(8))})
+        header.addView(txt("PREVIEW 25",12f,muted).apply{gravity=Gravity.CENTER;background=rounded(panel,10);setPadding(dp(10),dp(8),dp(10),dp(8))})
         content.addView(header);gap(content,16)
         val card=column().apply{background=rounded(panel,18);setPadding(dp(10),dp(10),dp(10),dp(10))}
         val top=line();top.addView(txt(words("ライブプレビュー","LIVE PREVIEW"),12f,accent,true),LinearLayout.LayoutParams(0,-2,1f))
@@ -158,6 +158,8 @@ class MainActivity : Activity() {
         status=label(card,words("お部屋の住人を読み込み中…","Loading your room companion…"),13f,muted).apply{accessibilityLiveRegion=View.ACCESSIBILITY_LIVE_REGION_POLITE}
         progress=ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal).apply{max=100;progressTintList=ColorStateList.valueOf(accent);visibility=View.GONE;card.addView(this)}
         gap(card,8);choose=addButton(card,words("住人を選ぶ","Choose a companion")){showModelPicker()}
+        previewResidentStatus=label(card,"",13f,muted).apply{setPadding(dp(2),dp(10),dp(2),dp(3))}
+        refreshPreviewResidentStatus()
         content.addView(card);gap(content,18)
         val tabRow=column()
         val names=listOf(words("◉ 行動・睡眠","◉ Activity & sleep"),words("◈ カメラ","◈ Camera"),
@@ -385,6 +387,7 @@ class MainActivity : Activity() {
         super.onResume();active=true
         displays?.registerDisplayListener(rotationListener,Handler(Looper.getMainLooper()))
         if(::render.isInitialized){render.visible(true);readRotation();updateMotion()}
+        refreshPreviewResidentStatus()
         if(::section.isInitialized&&activeTab==4)switchTab(4)
     }
     override fun onPause(){
@@ -408,6 +411,7 @@ class MainActivity : Activity() {
     private fun taskLabel(task:IslandSandbox.Task):String = when(task.name){
         "BRANCH"->words("枝を集める","Gather branches");"STONE"->words("石を拾う","Gather stones")
         "FORAGE"->words("食べものを探す","Forage");"MAKE_AXE"->words("斧を作る","Make an axe")
+        "GATHER_BAMBOO"->words("竹を採る","Gather bamboo")
         "CHOP"->words("木を切る","Chop wood");"SURVEY"->words("小屋の場所を探す","Look for a home site")
         "FOUNDATION"->words("小屋の土台を作る","Build the foundation");"WALLS"->words("壁を立てる","Build the walls")
         "ROOF"->words("屋根をかける","Build the roof");"BRIDGE_DECK"->words("橋の板を渡す","Build the bridge deck")
@@ -421,10 +425,24 @@ class MainActivity : Activity() {
         "HUT_UPGRADE"->words("小屋を増築する","Extend the cabin");"PLANT"->words("苗を植える","Plant a sapling")
         "CLEAR_LAND"->words("土地をならす","Clear a plot");"CAVE_DIG"->words("洞窟を掘り広げる","Open a cave section")
         "BUILD_DOCK"->words("桟橋を作る","Build a dock");"BUILD_BOAT"->words("舟を作る","Build a boat")
-        "BOAT_FISH"->words("舟に乗って釣る","Fish offshore");"DRIFTWOOD"->words("流木を拾う","Collect driftwood")
+        "BOAT_FISH"->words("舟に乗って釣る","Fish offshore");"EXPLORE_SEA_CAVE"->words("舟で海食洞の入口を調べる","Inspect the sea-cave entrance by boat");"DRIFTWOOD"->words("流木を拾う","Collect driftwood")
         "PEBBLES"->words("小石を拾う","Collect pebbles");"FIRST_FIRE"->words("火を起こす","Light the first fire")
+        "MAKE_BOW"->words("弓を作る","Craft a bow");"GATHER_CRAB"->words("カニを採る","Gather crab")
+        "GATHER_BIRD"->words("鳥の食材を採る","Gather wild bird");"COOK_GAME"->words("カニ・鳥を調理","Cook crab or bird")
         "MAKE_KNIFE"->words("石の刃を作る","Make a stone blade");"COOK_FISH"->words("魚を焼く","Cook a fish")
         else->words("島を見て回る","Explore the island")
+    }
+    private val vignetteCatalog by lazy { runCatching{IslandVignettes.load(this)}.getOrDefault(emptyList()) }
+    private fun selectVignette(){
+        val byZone=vignetteCatalog.groupBy{it.zone}
+        val zones=byZone.keys.sortedBy(::zoneLabel)
+        AlertDialog.Builder(this).setTitle(words("イベント試演：場所","Event preview: location"))
+            .setItems(zones.map(::zoneLabel).toTypedArray()){_,i->
+                val events=byZone.getValue(zones[i])
+                AlertDialog.Builder(this).setTitle(zoneLabel(zones[i]))
+                    .setItems(events.map{"${it.cue}  ${it.title}"}.toTypedArray()){_,j->render.replayVignette(events[j])}
+                    .setNegativeButton(words("閉じる","Close"),null).show()
+            }.setNegativeButton(words("閉じる","Close"),null).show()
     }
     private var labDialog:AlertDialog?=null
     private fun openIslandLab(){
@@ -454,7 +472,7 @@ class MainActivity : Activity() {
             val tasks=listOf("LEAF_SHELTER","FIRST_FIRE","CAVE_DIG","BUILD_BOAT").mapNotNull{key->IslandSandbox.Task.entries.firstOrNull{it.name==key}}
             AlertDialog.Builder(this).setItems(tasks.map(::taskLabel).toTypedArray()){_,i->
                 val found=lab.next(tasks[i].name)
-                describe(if(found)""else words("試行範囲では見つかりませんでした。","Action did not occur within the simulation budget."))
+                describe(if(found) "" else words("試行範囲では見つかりませんでした。","Action did not occur within the simulation budget."))
             }.show()
         }
         val dialog=AlertDialog.Builder(this).setTitle(words("開発用・テスト島","Development test island")).setView(scroller)
@@ -464,6 +482,33 @@ class MainActivity : Activity() {
         dialog.setOnDismissListener{ticker.removeCallbacksAndMessages(null);if(labDialog===dialog)labDialog=null}
         dialog.show();describe();ticker.postDelayed(pulse,250)
     }
+    private val islandWorld by lazy{ WorldStore(this) }
+    private val islandResidentStatus by lazy{ IslandResidentStatus.Store(this) }
+    private var previewResidentStatus:TextView?=null
+    private fun residentHeadline(snapshot:IslandResidentStatus.Snapshot?):String {
+        val s=snapshot ?: return words("ホーム壁紙での様子はまだ未記録です。","No home-wallpaper observation yet.")
+        val activity=when(s.phase){
+            IslandResidentStatus.Phase.CHOOSING->words("次の行動を考え中","Choosing the next action")
+            IslandResidentStatus.Phase.MOVING->words("移動中","Travelling")
+            IslandResidentStatus.Phase.WORKING->s.task?.let{if(jp())IslandTaskText.name(it)else taskLabel(it)}?:words("作業中","Working")
+            IslandResidentStatus.Phase.CROSSING->words("橋を渡っている","Crossing the bridge")
+            IslandResidentStatus.Phase.SLEEPING->words("ひと休み","Resting")
+            IslandResidentStatus.Phase.SHELTERING->words("雨を避けている","Taking cover from rain")
+            IslandResidentStatus.Phase.PLAYING->words("寄り道を楽しんでいる","Taking a playful detour")
+            IslandResidentStatus.Phase.ENCOUNTER->words("生き物と出会った","Encountered wildlife")
+        }
+        val place=if(s.pasture)words("牧場","Pasture")else zoneLabel(s.place)
+        val source=if(s.phase==IslandResidentStatus.Phase.MOVING&&s.headingTo!=null)
+            words("出発：","From: ")+place else place
+        return "$source  ·  $activity"
+    }
+    private fun refreshPreviewResidentStatus(){
+        val target=previewResidentStatus?:return
+        val state=islandWorld.sandbox()
+        val seen=islandResidentStatus.read(state.seed)
+        target.text=words("住人の最新記録：","Resident last seen: ")+residentHeadline(seen)+
+            (seen?.headingTo?.let{"\n"+words("行き先：","To: ")+zoneLabel(it)}?:"")
+    }
     private var fullJournal=false
     private fun worldPanel(){
         val world=WorldStore(this)
@@ -471,21 +516,32 @@ class MainActivity : Activity() {
         label(section,words("島の暮らし","Island life"),19f,ink,true)
         label(section,words("住人が自分で採集し、住む場所や次の作業を決めます。","Your resident gathers supplies and chooses where to live and what to do."),13f,muted)
         gap(section,8)
-        val now=s.active?.let(::taskLabel)?:words("次の行動を考え中","Choosing what to do next")
-        label(section,words("いま：","Now: ")+now,16f,accent,true)
+        val seen=islandResidentStatus.read(s.seed)
+        label(section,words("最後に見えた住人の様子","Resident last seen"),12f,muted)
+        label(section,residentHeadline(seen),17f,accent,true)
+        seen?.headingTo?.let{label(section,words("行き先：","Destination: ")+zoneLabel(it),14f,ink)}
+        val interest=if(s.count<4L)words("まだ探っている","Still exploring") else when(IslandVocation.profile(s).leaning){
+            IslandVocation.Leaning.FARMER->words("畑と牧場 🌱","Fields and pasture 🌱")
+            IslandVocation.Leaning.HUNTER->words("釣りや狩り 🎣","Fishing and hunting 🎣")
+            IslandVocation.Leaning.CRAFTER->words("ものづくり 🛠️","Crafting 🛠️")
+        }
+        label(section,words("最近の好み：","Recent interest: ")+interest,13f,muted)
         val observation=IslandSurface.observed(s)
-        val mapState=observation?:IslandSurface.map(s,null)
+        val anchor=observation?:seen?.let{IslandSurface.map(s,it.place).copy(current=it.place,destination=it.headingTo)}?:
+            IslandSurface.map(s,null).copy(current=s.journal.lastOrNull()?.zone,destination=null)
+        fun pinZone(zone:HouseZone?)=if(zone==HouseZone.HIDDEN_GROVE)HouseZone.CAVE else zone
+        val mapState=anchor.copy(current=pinZone(anchor.current),destination=pinZone(anchor.destination))
         val mapHint=txt("",12f,muted)
         val map=IslandMap(this,words("ja","en")=="ja"){zone->
             mapHint.text=zoneLabel(zone)
         }
         map.update(mapState)
         section.addView(map,LinearLayout.LayoutParams(-1,-2))
-        mapHint.text=(if(observation!=null)words("住民の最新位置：","Last seen resident location: ")else words("最終記録地点：","Last recorded location: "))+
-            (mapState.current?.let(::zoneLabel)?:words("未記録","Not recorded"))+" ・ "+
-            (mapState.destination?.let{words("目的地：","Destination: ")+zoneLabel(it)}?:words("目的地なし","No destination"))
+        mapHint.text=(if(observation!=null||seen!=null)words("地図の最終観測地点：","Last seen place on map: ")else words("最終記録地点：","Last recorded location: "))+
+            (anchor.current?.let(::zoneLabel)?:words("未記録","Not recorded"))+" ・ "+
+            (anchor.destination?.let{words("目的地：","Destination: ")+zoneLabel(it)}?:words("目的地なし","No destination"))
         section.addView(mapHint)
-        label(section,words("浅瀬：渡航可。橋とは別の道です。","Ford: a separate crossing from the bridge.")+
+        label(section,words("対岸の探索には橋が必要です。浅瀬は目印です。","Exploring the far bank requires a bridge. The shallows are a landmark.")+
             (if(s.bridgeBuilt&&!s.bridgeReady)words(" 橋は修理待ち。"," Bridge closed for repair.")else ""),12f,muted)
         val dwelling=when{
             s.upgraded->words("増築した小屋","Extended cabin")
@@ -498,15 +554,17 @@ class MainActivity : Activity() {
         label(section,dwelling+"  ·  "+words("橋 ","Bridge ")+s.bridgeStage+"/2",14f,ink,true)
         val satiety=world.provisions().satiety
         label(section,words("満腹度：","Fullness: ")+satiety+"/100",13f,muted)
-        s.active?.let { task ->
-            if(s.elapsed>0L)label(section,words("作業中：","Working: ")+"${(s.elapsed*100L/task.ms).coerceIn(1,99)}%",13f,muted)
-        }
+        if(seen?.phase==IslandResidentStatus.Phase.WORKING&&seen.task==s.active)
+            s.active?.takeIf{s.elapsed>0L}?.let{task->
+                label(section,words("保存済みの進捗：","Saved progress: ")+"${(s.elapsed*100L/task.ms).coerceIn(1,99)}%",13f,muted)
+            }
         val site=s.site?.let{zoneLabel(it.zone)}?:words("まだ決めていません","Not chosen yet")
         label(section,words("小屋の場所：","Home site: ")+site,13f,muted)
         label(section,words("備蓄","Provisions"),16f,ink,true)
-        label(section,words("食料：食べられる分 ","Food: ready portions ")+s.food+words(" ・生魚 "," / raw fish ")+s.rawFish,13f,muted)
+        label(section,words("食料：食べられる分 ","Food: ready portions ")+s.food+words(" ・生魚 "," / raw fish ")+s.rawFish+words(" ・カニ "," / crab ")+s.rawCrab+words(" ・鳥 "," / wild bird ")+s.rawBird,13f,muted)
         label(section,words("建材：枝 ","Materials: branches ")+s.branch+words(" ・石 "," / stone ")+s.stone+
             words(" ・丸太 "," / logs ")+s.logs+words(" ・板材 "," / planks ")+s.planks+words(" ・粘土 "," / clay ")+s.clay,13f,muted)
+        label(section,words("竹材：","Bamboo: ")+s.bamboo,13f,muted)
         label(section,words("飼料：青草 ","Feed: grass ")+s.grass+words(" ・干し草 "," / hay ")+s.hay,13f,muted)
         val plots=s.cultivation.plots.count{it.stage(s.islandMillis)!=IslandCultivation.Stage.WILD}
         val ripe=s.cultivation.plots.count{it.stage(s.islandMillis)==IslandCultivation.Stage.RIPE}
@@ -545,6 +603,17 @@ class MainActivity : Activity() {
             gap(section,5)
         }
         if(s.journal.size>5)addButton(section,if(fullJournal)words("直近5件だけ表示","Show latest five") else words("全件を見る（最大50件）","Show all (up to 50)")){fullJournal=!fullJournal;switchTab(4)}
+        val vignettesById=vignetteCatalog.associateBy{it.id}
+        val recentVignettes=IslandVignetteLog.read(this)
+        if(recentVignettes.isNotEmpty()){
+            label(section,words("最近見た寄り道イベント","Recent island encounters"),16f,ink,true)
+            for(item in recentVignettes.take(if(fullJournal)20 else 5)){
+                val event=vignettesById[item.id]?:continue
+                val time=String.format(Locale.ROOT,"%02d:%02d",item.minute/60,item.minute%60)
+                val stamp=runCatching{java.time.LocalDate.ofEpochDay(item.day.toLong()).toString()}.getOrDefault("—")+" "+time
+                label(section,"${event.cue} ${event.title}  ·  ${zoneLabel(event.zone)}  $stamp",13f,muted)
+            }
+        }
         addButton(section,words("島の記録を更新","Refresh island journal")){switchTab(4)}
         gap(section,10)
         label(section,words("島への差し入れ","Island care packages"),16f,ink,true)
@@ -559,6 +628,8 @@ class MainActivity : Activity() {
         gap(section,8)
         addButton(section,words("島の暮らしを見本で見る","Watch the island life demo")){render.showSandboxDemo()}
         label(section,words("見本を見ても、住人の記録は変わりません。","Watching the demo does not change the island record."),12f,muted)
+        if(vignetteCatalog.isNotEmpty())addButton(section,
+            words("イベント試演（${vignetteCatalog.size}種）","Preview events (${vignetteCatalog.size})")){selectVignette()}
         addButton(section,words("開発用・テスト島","Development test island")){openIslandLab()}
         gap(section,15)
     }

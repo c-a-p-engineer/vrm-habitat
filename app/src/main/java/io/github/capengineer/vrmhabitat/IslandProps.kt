@@ -133,7 +133,11 @@ internal object IslandProps {
                     fun railD(x:Float){for(y in listOf(.135f,.28f))box(x,y,-(n+f)*.5f,.07f,.06f,f-n,wood)}
                     fun stake(x:Float,d:Float){box(x,0f,-d,.082f,.39f,.082f,postColor);oval(x,.386f,-d,.049f,.024f,.049f,0xe1b489,7,4)}
                     railD(l);railD(r);railX(l,r,f)
-                    for(x in listOf(l,r)){stake(x,n);stake(x,f);stake(x,(n+f)*.5f)}
+                    for(x in listOf(l,r))for(i in 0..3)stake(x,n+(f-n)*i/3f)
+                    for(i in 1..3)stake(l+(r-l)*i/4f,f)
+                    val split=IslandCow.PARTITION-mid
+                    railX(l,r,split,0xcbb582)
+                    for(i in 1..3)stake(l+(r-l)*i/4f,split)
                     railX(l,g-h,n);railX(g+h,r,n);stake(g-h-.018f,n);stake(g+h+.018f,n)
                     if(kind!="cow_fence_hole")railX(g-h,g+h,n,if(kind=="cow_fence_patched")0xefd3a0 else wood)
                     if(kind=="cow_fence_cracked")for(y in listOf(.156f,.30f))for(i in 0..3)

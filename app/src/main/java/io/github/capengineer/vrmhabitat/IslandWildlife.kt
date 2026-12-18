@@ -4,6 +4,8 @@ import kotlin.math.*
 
 internal object IslandWildlife {
     data class Animal(val key:String,val x:Float,val d:Float,val y:Float,val scale:Float,val yaw:Float,val spread:Float=1f)
+    fun isGroundAnimal(key:String):Boolean =
+        key=="wild_rabbit"||key=="wild_deer"||key=="wild_boar"||key=="wild_crab"
     fun frame(zone:HouseZone,seconds:Float,minute:Int,seed:Long,wet:Boolean):List<Animal>{
         val t=(seconds.takeIf{it.isFinite()}?:0f).coerceAtLeast(0f)%1200f
         val dawn=minute in 280..570
@@ -37,8 +39,14 @@ internal object IslandWildlife {
             HouseZone.FOREST -> if(wet||!daylight)emptyList() else buildList {
                 add(bird("wild_sparrow",.25f,7.64f,.96f,0,.72f))
                 if(dawn)add(bird("wild_sparrow",-.45f,8.45f,1.28f,1,.64f))
-                if(dawn||minute>=980){val a=t*.92f+p;add(Animal("wild_rabbit",1.02f+.32f*sin(a),8.17f+.24f*cos(a),.017f+.095f*abs(sin(a*4f)),.76f,if(cos(a)>0f)65f else -65f))}
-                if(minute in 370..530)add(Animal("wild_deer",-1.79f+.24f*sin(t*.21f),10.87f,.012f,1.02f,14f+23f*sin(t*.31f)))
+                val a=t*.81f+p
+                add(Animal("wild_rabbit",.86f+.28f*sin(a),7.57f+.32f*cos(a),
+                    .002f+.086f*abs(sin(a*3.5f)),1.14f,if(cos(a)>0f)36f else -36f))
+                if(minute in 370..575||minute in 960..1090){
+                    val stroll=t*.21f+p
+                    add(Animal("wild_deer",-1.19f+.22f*sin(stroll),9.48f+.32f*cos(stroll),
+                        .002f,1.22f,12f+18f*sin(stroll)))
+                }
             }
             HouseZone.MOUNTAIN->if(daylight&&!wet)listOf(bird("wild_kite",-.19f,11.70f,2.29f,0,1.42f))else emptyList()
             HouseZone.GARDEN->if(dawn&&!wet)listOf(bird("wild_sparrow",-.54f,7.64f,.69f,0,.68f))else emptyList()
