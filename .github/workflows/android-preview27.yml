@@ -8,7 +8,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: android-preview27-vrm-import-ci
+  group: android-preview27-vrm-parse-smoke
   cancel-in-progress: true
 
 jobs:
@@ -29,6 +29,96 @@ jobs:
           cache-disabled: true
           dependency-graph: disabled
           build-scan-publish: false
+      - name: Prepare host parser smoke fixture (no user assets)
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p app/src/test/java/android/{graphics,opengl}
+          cat >> app/build.gradle.kts <<'GRADLE'
+          dependencies { testImplementation("org.json:json:20240303") }
+          GRADLE
+          cat > app/src/test/java/android/opengl/Matrix.java <<'MATRIX'
+          package android.opengl;
+          import java.util.Arrays;
+          /** Small JVM shadow for identity/TRS smoke fixtures. Not part of the shipped app. */
+          public final class Matrix {
+              public static void setIdentityM(float[] m,int o) { Arrays.fill(m,o,o+16,0); for(int i=0;i<4;i++)m[o+5*i]=1; }
+              public static void multiplyMM(float[] out,int oo,float[] l,int lo,float[] r,int ro) {
+                  float[] b=new float[16]; for(int c=0;c<4;c++) for(int i=0;i<4;i++) for(int k=0;k<4;k++) b[4*c+i]+=l[lo+4*k+i]*r[ro+4*c+k];
+                  System.arraycopy(b,0,out,oo,16);
+              }
+              public static void multiplyMV(float[] out,int oo,float[] m,int mo,float[] v,int vo) {
+                  for(int i=0;i<4;i++){float sum=0;for(int k=0;k<4;k++)sum+=m[mo+k*4+i]*v[vo+k];out[oo+i]=sum;}
+              }
+              public static boolean invertM(float[] o,int oo,float[] m,int mo) {
+                  for(int i=0;i<16;i++) if(m[mo+i]!=(i%5==0?1f:0f))return false;
+                  setIdentityM(o,oo);return true;
+              }
+              public static void transposeM(float[] o,int oo,float[] m,int mo) {
+                  for(int i=0;i<4;i++)for(int j=0;j<4;j++)o[oo+4*i+j]=m[mo+4*j+i];
+              }
+              public static void translateM(float[] m,int o,float x,float y,float z){for(int i=0;i<4;i++)m[o+12+i]+=m[o+i]*x+m[o+4+i]*y+m[o+8+i]*z;}
+              public static void scaleM(float[] m,int o,float x,float y,float z){for(int i=0;i<4;i++){m[o+i]*=x;m[o+4+i]*=y;m[o+8+i]*=z;}}
+              public static void rotateM(float[] m,int o,float a,float x,float y,float z){if(a!=0)throw new UnsupportedOperationException("identity fixture only");}
+          }
+          MATRIX
+          cat > app/src/test/java/android/graphics/Color.java <<'COLOR'
+          package android.graphics;
+          public final class Color {
+              public static int rgb(int r,int g,int b){return 0xff000000|(r<<16)|(g<<8)|b;}
+              public static int red(int c){return (c>>16)&255;}
+              public static int green(int c){return (c>>8)&255;}
+              public static int blue(int c){return c&255;}
+          }
+          COLOR
+          cat > app/src/test/java/io/github/capengineer/vrmhabitat/VrmParserSmokeTest.kt <<'SMOKE'
+          package io.github.capengineer.vrmhabitat
+          
+          import org.junit.Assert.*
+          import org.junit.Test
+          import java.nio.ByteBuffer
+          import java.nio.ByteOrder
+          
+          class VrmParserSmokeTest {
+              private fun fluidFixture(instances:Int):ByteArray {
+                  // One indexed triangle instance repeats 1,000 times per primitive. Multiple
+                  // nodes reuse the source mesh, but the renderer expands each independently.
+                  val nodes=(0 until instances).joinToString(","){"""{"mesh":0}"""}
+                  val selected=(0 until instances).joinToString(",")
+                  val json="""{"asset":{"version":"2.0"},"extensions":{"VRMC_vrm":{}},"scenes":[{"nodes":[$selected]}],
+                    "nodes":[$nodes],"meshes":[{"primitives":[{"attributes":{"POSITION":0},"indices":1}]}],
+                    "accessors":[{"bufferView":0,"componentType":5126,"count":870,"type":"VEC3"},
+                    {"bufferView":1,"componentType":5123,"count":3000,"type":"SCALAR"}],
+                    "bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":10440},{"buffer":0,"byteOffset":10440,"byteLength":6000}],
+                    "buffers":[{"byteLength":16440}]}""".trimIndent()
+                  val js=json.toByteArray()
+                  val pad=(4-js.size%4)%4
+                  val len=28+js.size+pad+16_440
+                  return ByteBuffer.allocate(len).order(ByteOrder.LITTLE_ENDIAN).apply{
+                      putInt(0x46546c67);putInt(2);putInt(len);putInt(js.size+pad);putInt(0x4e4f534a)
+                      put(js);repeat(pad){put(32.toByte())};putInt(16_440);putInt(0x004e4942)
+                      for(i in 0 until 870){putFloat(if(i==1)1f else 0f);putFloat(if(i==2)1f else 0f);putFloat(0f)}
+                      repeat(3000){putShort((it%3).toShort())}
+                  }.array()
+              }
+              @Test fun parserAccepts300kAndRejects351kWithSpecificLimit(){
+                  val cap=128*VrmImportBudget.MIB
+                  val data=VrmGeometry.readBytes(fluidFixture(300).inputStream(),heapBudget=cap)
+                  val g=VrmGeometry.parse(data,heapBudget=cap)
+                  assertEquals(300_000,g.triangleCount)
+                  assertEquals(2_700_000,g.xyz.size)
+                  assertTrue(g.xyz.max()>.9f)
+                  val rejected=assertThrows(VrmImportBudget.Exceeded::class.java){
+                      VrmGeometry.parse(fluidFixture(351),heapBudget=cap)
+                  }
+                  assertEquals(VrmImportBudget.Limit.TRIANGLES,rejected.limit)
+                  val memory=assertThrows(VrmImportBudget.Exceeded::class.java){
+                      VrmGeometry.parse(data,heapBudget=20*VrmImportBudget.MIB)
+                  }
+                  assertEquals(VrmImportBudget.Limit.MEMORY,memory.limit)
+              }
+          }
+          SMOKE
       - name: Assemble Preview 27 and run tests and lint
         shell: bash
         run: |
