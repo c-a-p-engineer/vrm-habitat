@@ -19,6 +19,12 @@ internal object IslandCultivation {
         1->RoomPoint(-.80f,7.56f)
         else->RoomPoint(-.80f,8.10f)
     }
+    // Prop geometry dimensions are kept in the same place as the footprint.
+    const val SOIL_SCALE=.80f
+    const val SOIL_WIDTH=1.28f
+    const val SOIL_DEPTH=.87f
+    fun soilCenter(index:Int):RoomPoint=point(index).let{RoomPoint(it.x,it.d+.22f)}
+    fun workPoint(index:Int):RoomPoint=soilCenter(index).let{RoomPoint(it.x+SOIL_WIDTH*SOIL_SCALE*.5f+.155f,it.d)}
     fun update(s:State,index:Int,plot:Plot)=s.copy(plots=s.plots.mapIndexed{i,v->if(i==index)plot else v})
     fun encode(s:State)=s.plots.joinToString(";"){p->if(!p.tilled)"-" else p.harvestAt.toString()}
     fun decode(raw:String):List<Plot> = raw.split(';').also{require(it.size==SLOT_COUNT)}.map{

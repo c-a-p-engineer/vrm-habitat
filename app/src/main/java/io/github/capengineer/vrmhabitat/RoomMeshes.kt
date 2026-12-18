@@ -728,8 +728,6 @@ object RoomMeshes{
                 oval(x,.025f,-13.52f+sin(x*1.57f)*.21f,.39f,.008f,.076f,0xf1eed4,4,8)
                 if(i%3==0)oval(x,.027f,-14.66f-(i%5)*.35f,.57f,.008f,.042f,0xb5d5ca,4,8)
             }
-            ridge(-2.9f,-28f,3.4f,1.35f,0x9caf9c,0x7c9791,false)
-            ridge(-1.4f,-29f,2.1f,.76f,0xa5b7a0,0x7e9c91,false)
             for(i in 0..7)oval(-.88f+i*.25f,.014f,-8.5f-i*.35f,.063f,.027f,.047f,if(i%2==0)0xf9dfbc else 0xab8a7e,4,8)
         }
         if(river){

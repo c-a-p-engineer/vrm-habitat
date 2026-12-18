@@ -9,7 +9,8 @@ class IslandPortalTest {
     @Test fun requiresTheThirdDigAndBothGates(){
         assertTrue(IslandPortal.route(2,HouseZone.CAVE,IslandPortal.caveThreshold,grove,false).interim)
         assertNull(IslandPortal.route(2,HouseZone.CAVE,IslandPortal.caveThreshold,grove,false).transfer)
-        assertEquals(HouseZone.CAVE,IslandPortal.route(3,HouseZone.SEA,RoomPoint(0f,6f),grove,false).waypoint.zone)
+        assertEquals(HouseZone.MOUNTAIN,IslandPortal.route(3,HouseZone.SEA,RoomPoint(0f,6f),grove,false).waypoint.zone)
+        assertEquals(HouseZone.CAVE,IslandPortal.route(3,HouseZone.MOUNTAIN,IslandPortal.mountainThreshold,grove,false).transfer?.zone)
         assertNull(IslandPortal.route(3,HouseZone.CAVE,IslandPortal.caveReturn,grove,false).transfer)
         val enter=IslandPortal.route(3,HouseZone.CAVE,IslandPortal.caveThreshold,grove,false)
         assertEquals(HouseZone.HIDDEN_GROVE,enter.transfer?.zone)
@@ -17,7 +18,7 @@ class IslandPortalTest {
         assertNull(IslandPortal.route(3,HouseZone.HIDDEN_GROVE,IslandPortal.groveLookout,west,false).transfer)
         assertEquals(IslandPortal.caveReturn,IslandPortal.route(3,HouseZone.HIDDEN_GROVE,IslandPortal.groveThreshold,west,false).transfer?.point)
         assertTrue(IslandPortal.route(3,HouseZone.CAVE,IslandPortal.caveReturn,west,true).interim)
-        assertEquals(west,IslandPortal.route(3,HouseZone.CAVE,IslandPortal.front,west,true).waypoint)
+        assertEquals(HouseZone.MOUNTAIN,IslandPortal.route(3,HouseZone.CAVE,IslandPortal.front,west,true).transfer?.zone)
         assertFalse(IslandSurface.isSurface(HouseZone.HIDDEN_GROVE))
     }
     @Test fun discoveryPersistsWithoutRefillingFoodOnLaterVisits(){
@@ -33,5 +34,12 @@ class IslandPortalTest {
         assertEquals(2,finish(hidden,IslandSandbox.Task.EXPLORE_GROVE).food)
         assertEquals(hidden,IslandSandbox.decode(IslandSandbox.encode(hidden)))
         assertEquals(HouseZone.HIDDEN_GROVE,hidden.journal.last().zone)
+    }
+    @Test fun routineCaveEntryIsNeverTransferredFromAnUnrelatedZone(){
+        val work=IslandSandbox.Spot(HouseZone.CAVE,IslandPortal.excavation.first())
+        assertNull(IslandPortal.route(3,HouseZone.SEA,RoomPoint(0f,7f),work,false).transfer)
+        assertEquals(HouseZone.MOUNTAIN,IslandPortal.route(3,HouseZone.SEA,RoomPoint(0f,7f),work,false).waypoint.zone)
+        assertNull(IslandPortal.route(3,HouseZone.MOUNTAIN,RoomPoint(0f,7f),work,false).transfer)
+        assertEquals(IslandPortal.front,IslandPortal.route(3,HouseZone.MOUNTAIN,IslandPortal.mountainThreshold,work,false).transfer?.point)
     }
 }

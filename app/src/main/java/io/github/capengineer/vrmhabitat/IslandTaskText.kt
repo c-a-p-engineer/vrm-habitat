@@ -3,6 +3,7 @@ package io.github.capengineer.vrmhabitat
 internal object IslandTaskText {
     private fun label(t:IslandSandbox.Task)=when(t){
         IslandSandbox.Task.BRANCH->"枝を拾う"
+        IslandSandbox.Task.GATHER_BAMBOO->"竹を採る"
         IslandSandbox.Task.STONE,IslandSandbox.Task.PEBBLES->"石を拾う"
         IslandSandbox.Task.DRIFTWOOD->"流木を拾う"
         IslandSandbox.Task.FIBER->"結び材を探す"
@@ -13,9 +14,14 @@ internal object IslandTaskText {
         IslandSandbox.Task.CLEAR_LAND->"土地をならす"
         IslandSandbox.Task.PLANT->"苗を植える"
         IslandSandbox.Task.FORAGE->"木の実を探す"
+        IslandSandbox.Task.MAKE_BOW->"弓を作る"
+        IslandSandbox.Task.GATHER_CRAB->"浜辺でカニを採る"
+        IslandSandbox.Task.GATHER_BIRD->"森で鳥の食材を採る"
+        IslandSandbox.Task.COOK_GAME->"カニや鳥の食材を火で調理"
         IslandSandbox.Task.EAT->"ごはん"
         IslandSandbox.Task.FISH->"川釣り"
         IslandSandbox.Task.BOAT_FISH->"沖の舟釣り"
+        IslandSandbox.Task.EXPLORE_SEA_CAVE->"舟で海食洞の入口を調べる"
         IslandSandbox.Task.SURVEY->"住む場所を探す"
         IslandSandbox.Task.FOUNDATION->"小屋 1/3：床"
         IslandSandbox.Task.WALLS->"小屋 2/3：壁"
@@ -59,6 +65,7 @@ internal object IslandTaskText {
         IslandSandbox.Task.GATHER_LEAVES->"寝床の葉っぱを集める"
         IslandSandbox.Task.SPLIT_STONE->"石を割って刃にする"
     }
+    fun name(t:IslandSandbox.Task)=label(t)
     fun travel(t:IslandSandbox.Task)="移動中｜"+label(t)
     fun working(t:IslandSandbox.Task,ms:Long):String{
         val step=(ms*4L/t.ms).toInt().coerceIn(0,3)+1

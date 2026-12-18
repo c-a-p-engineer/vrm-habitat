@@ -10,6 +10,7 @@ import kotlin.math.*
 /** GLES2 flat geometry renderer. Mesh buffers are uploaded only on model changes. */
 class GpuScene {
     private val islandSightline=IslandSightline()
+    private val cabinAvoidance=CinematicCamera.CabinAvoidance()
     private val islandActorFollow=IslandActorFollow()
     private var modelProgram=0
     private var blinkVbo=0
@@ -374,7 +375,7 @@ class GpuScene {
                       founding:IslandFounding.State?=null,food:IslandForage.State?=null,drift:Boolean=false,readingDrift:Boolean=false,
                       windChime:Boolean=false,giftBox:Boolean=false,thinking:Boolean=false,ballGift:Boolean=false,
                       sandbox:IslandSandbox.State?=null,sandboxWork:Boolean=false,
-                      aboard:Boolean=false,islandInsideSleep:Boolean=false,islandMatSleep:Boolean=false,fishingVisual:IslandFishing.Frame?=null,islandEncounter:IslandProvisions.Event?=null,encounterSeconds:Float=0f,wildAnimals:List<IslandWildlife.Animal> = emptyList(),islandFootprints:List<IslandFootprints.Mark> = emptyList(),islandTorch:Boolean=false,islandRainPlay:Float=-1f){
+                      aboard:Boolean=false,islandInsideSleep:Boolean=false,islandMatSleep:Boolean=false,fishingVisual:IslandFishing.Frame?=null,islandEncounter:IslandProvisions.Event?=null,encounterSeconds:Float=0f,wildAnimals:List<IslandWildlife.Animal> = emptyList(),islandFootprints:List<IslandFootprints.Mark> = emptyList(),islandTorch:Boolean=false,islandRainPlay:Float=-1f,islandShallowDip:Float=0f){
         if(w<1||h<1)return
         val playing=activity?.copy(handless=activity.handless || rig?.hasHands()!=true)
         val aspect=w.toFloat()/h
@@ -403,7 +404,14 @@ class GpuScene {
         val far=if(islandCenter!=null&&!lockScreen)96f else 40f
         val layout=settings.layout()
         val activeCamera=if(lockScreen)settings.camera else autoFraming.camera
-        val camera=activeCamera.projection(xRange,yRange,near,layout.y)
+        val camera=activeCamera.projection(xRange,yRange,near,layout.y).let { viewWindow ->
+            if(playing?.carryLogs!=true||lockScreen) viewWindow else {
+                val padX=(viewWindow.right-viewWindow.left)*.09f
+                val padY=(viewWindow.top-viewWindow.bottom)*.09f
+                viewWindow.copy(left=viewWindow.left-padX,right=viewWindow.right+padX,
+                    bottom=viewWindow.bottom-padY*1.25f,top=viewWindow.top+padY*.75f)
+            }
+        }
         Matrix.frustumM(p,0,camera.left,camera.right,camera.bottom,camera.top,near,far)
         Matrix.setIdentityM(view,0)
         Matrix.translateM(view,0,0f,0f,-6f)
@@ -429,9 +437,13 @@ class GpuScene {
                 sandbox.houseStage>=1&&sandbox.site?.zone==habitatKey?.first&&
                     kotlin.math.abs(room.actor.x-IslandSandbox.siteX(sandbox))<=IslandCabin.wallX(sandbox.upgraded)&&
                     distance in IslandCabin.FRONT_D..IslandCabin.BACK_D -> IslandCabin.FLOOR_TOP
+                islandCenter!=null -> {
+                    val center=requireNotNull(islandCenter)
+                    val at=RoomPoint(room.actor.x+center.x,distance+center.d)
+                    max(IslandTerrain.worldHeight(at.x,at.d),IslandNavigation.bridgeHeight(at,bridgeVisible))
+                }
                 habitatKey?.first==HouseZone.RIVER -> FieldLife.bridgeHeight(room.actor.x,distance,bridgeVisible)
-                else -> islandCenter?.let{IslandTerrain.worldHeight(room.actor.x+it.x,distance+it.d)}
-                    ?:habitatKey?.first?.let{IslandTerrain.height(it,room.actor.x,distance)}?:0f
+                else -> habitatKey?.first?.let{IslandTerrain.height(it,room.actor.x,distance)}?:0f
             }
         }else habitatKey?.let{(zone,style)->when(zone){
             HouseZone.LIVING -> RoomMeshes.themedRugHeight(style,room.actor.x,distance)
@@ -443,6 +455,40 @@ class GpuScene {
         val support=if(campRest)if(sandbox!=null)if(islandInsideSleep)IslandCabin.BED_TOP else if(islandMatSleep)IslandCabin.MAT_TOP else IslandCabin.LEAF_TOP else if(settlement?.isNew==true||founding!=null).008f else .134f else RoomMeshes.sleepSupportHeight(settings.houseStyle)
         val actorY=floor+(terrain+(support-terrain)*rest+if(benchSit).215f else 0f)*yRange+pose.jump*size+pose.lift*.8f*yRange+if(aboard).10f*yRange else 0f
         val landscapeCenter=islandCenter
+        val orbit=autoFraming.islandOrbit?.takeIf {
+            sandbox!=null&&landscapeCenter!=null&&!lockScreen&&!high&&!reclined&&bedside<.01f
+        }
+        var glanceX=room.actor.x*xRange
+        var glanceY=actorY+.47f*size
+        var glanceZ=-distance
+        if(orbit!=null){
+            // Move the actual eye behind/beside the subject; yawing the old camera
+            // around the room could never show those angles.
+            val focusX=room.actor.x*xRange
+            val focusY=actorY+orbit.heightFraction*size
+            val focusZ=-distance
+            val q=orbit.blend
+            val ex=-(view[0]*view[12]+view[1]*view[13]+view[2]*view[14])
+            val ey=-(view[4]*view[12]+view[5]*view[13]+view[6]*view[14])
+            val ez=-(view[8]*view[12]+view[9]*view[13]+view[10]*view[14])
+            val oldDistance=kotlin.math.hypot(ex-focusX,ez-focusZ).coerceAtLeast(2.4f)
+            val orbitRadius=maxOf(5.7f,size*4.65f)*orbit.radiusScale
+            val radius=oldDistance+(orbitRadius-oldDistance)*q
+            val cameraY=ey+(focusY+(.54f+orbit.lift)*yRange-ey)*q
+            val legacy=kotlin.math.atan2(ex-focusX,ez-focusZ)
+            val angle=legacy+IslandOrbit.difference(legacy,orbit.bearing)*q
+            val oldX=ex-view[2]*oldDistance;val oldY=ey-view[6]*oldDistance;val oldZ=ez-view[10]*oldDistance
+            val aheadX=focusX+kotlin.math.sin(orbit.lookYaw)*orbit.lookAhead*xRange
+            val aheadZ=focusZ+kotlin.math.cos(orbit.lookYaw)*orbit.lookAhead
+            glanceX=oldX+(aheadX-oldX)*q
+            glanceY=oldY+(focusY-oldY)*q
+            glanceZ=oldZ+(aheadZ-oldZ)*q
+            Matrix.setLookAtM(view,0,focusX+kotlin.math.sin(angle)*radius,cameraY,focusZ+kotlin.math.cos(angle)*radius,
+                glanceX,glanceY,glanceZ,0f,1f,0f)
+            val lens=1f+(orbit.lensWide-1f)*q
+            Matrix.frustumM(p,0,camera.left*lens,camera.right*lens,camera.bottom*lens,camera.top*lens,near,far)
+            Matrix.multiplyMM(vp,0,p,0,view,0)
+        }
         if(sandbox!=null&&landscapeCenter!=null&&!lockScreen&&!high&&!reclined&&bedside<.01f){
             val ex=-(view[0]*view[12]+view[1]*view[13]+view[2]*view[14])
             val ey=-(view[4]*view[12]+view[5]*view[13]+view[6]*view[14])
@@ -452,11 +498,51 @@ class GpuScene {
                 (actorY-floor+.34f*size)/yRange,distance+landscapeCenter.d), IslandTerrain::worldHeight)
             if(lift>.001f){
                 val reach=kotlin.math.hypot(room.actor.x*xRange-ex,distance+ez).coerceAtLeast(1f)
-                val tx=ex-view[2]*reach;val ty=ey-view[6]*reach;val tz=ez-view[10]*reach
+                val tx=if(orbit!=null) glanceX else ex-view[2]*reach
+                val ty=if(orbit!=null) glanceY else ey-view[6]*reach
+                val tz=if(orbit!=null) glanceZ else ez-view[10]*reach
                 Matrix.setLookAtM(view,0,ex,ey+lift*yRange,ez,tx,ty,tz,0f,1f,0f)
                 Matrix.multiplyMM(vp,0,p,0,view,0)
             }
         }else islandSightline.reset()
+        // This is separate from terrain lifting so a high nearby roof never causes a
+        // cliff-sized camera jump. Prefer a wide shoulder shot; draw a roof-off cutaway
+        // only while the camera ray actually intersects the cabin.
+        var cabinCutaway=false
+        val cabinSite=sandbox?.site
+        if(sandbox!=null&&sandbox.houseStage>=2&&cabinSite!=null&&landscapeCenter!=null&&!lockScreen&&!high&&!reclined&&bedside<.01f){
+            val cab=IslandSurface.origin(cabinSite.zone)
+            val cx=cab.x+IslandSandbox.siteX(sandbox)
+            val front=cab.d+IslandCabin.FRONT_D
+            val back=cab.d+IslandCabin.BACK_D
+            val width=IslandCabin.wallX(sandbox.upgraded)+(if(sandbox.houseStage>=3).20f*IslandCabin.widthScale(sandbox.upgraded) else .04f)
+            val top=if(sandbox.houseStage>=3)IslandCabin.RIDGE_Y else 1.56f
+            val torsoY=actorY+.49f*size
+            val torso=IslandSightline.Point(room.actor.x+landscapeCenter.x,(torsoY-floor)/yRange,distance+landscapeCenter.d)
+            val ex=-(view[0]*view[12]+view[1]*view[13]+view[2]*view[14])
+            val ey=-(view[4]*view[12]+view[5]*view[13]+view[6]*view[14])
+            val ez=-(view[8]*view[12]+view[9]*view[13]+view[10]*view[14])
+            fun blocked(x:Float,y:Float,z:Float)=CinematicCamera.CabinRay.blocked(
+                IslandSightline.Point(x/xRange+landscapeCenter.x,(y-floor)/yRange,-z+landscapeCenter.d),
+                torso,cx,front,back,width,top)
+            val baseBlocked=blocked(ex,ey,ez)
+            val preference=if(kotlin.math.abs(torso.x-cx)>.08f)torso.x-cx
+                else ex/xRange+landscapeCenter.x-cx
+            val shoulder=cabinAvoidance.advance(fieldTime,baseBlocked,preference)
+            if(shoulder.amount>.003f){
+                val s=shoulder.amount
+                val ax=ex+shoulder.side*s*2.03f*xRange
+                val ay=ey+s*.70f*yRange
+                val reach=kotlin.math.hypot(room.actor.x*xRange-ex,distance+ez).coerceAtLeast(1f)
+                val baseX=ex-view[2]*reach;val baseY=ey-view[6]*reach;val baseZ=ez-view[10]*reach
+                val tx=baseX+(room.actor.x*xRange-baseX)*s
+                val ty=baseY+(torsoY-baseY)*s
+                val tz=baseZ+(-distance-baseZ)*s
+                Matrix.setLookAtM(view,0,ax,ay,ez,tx,ty,tz,0f,1f,0f)
+                Matrix.multiplyMM(vp,0,p,0,view,0)
+                cabinCutaway=blocked(ax,ay,ez)
+            }else cabinCutaway=baseBlocked
+        }else cabinAvoidance.reset()
         // Applying this in view space follows the resident beyond manual pan limits, in either direction.
         if(sandbox!=null&&landscapeCenter!=null&&!lockScreen&&!high&&!reclined&&bedside<.01f){
             pointIn[0]=room.actor.x*xRange;pointIn[1]=actorY+.48f*size
@@ -513,7 +599,11 @@ class GpuScene {
         val presentationPose=if(playing==null)pose else pose.copy(
             gazePitch=pose.gazePitch+playing.gazePitch,gazeYaw=pose.gazeYaw+playing.gazeYaw
         )
-        val palette=rig?.palette(time,action,presentationPose,playing?.takeUnless { it.handless },sleep,benchSit)?:identityPalette
+        val outdoor=habitatKey?.first?.let(FieldTravel::isOutdoor)==true
+        val torch=IslandTorch.show(islandTorch,skyFrame?.moonMix?:0f,wetness,outdoor,
+            lockScreen,reclined,aboard,action==Action.WANDER,sandbox?.hearth==true||sandbox?.stove==true,
+            vertices>0&&rig?.hasHands()==true&&playing?.carryLogs!=true)
+        val palette=rig?.palette(time,action,presentationPose,playing?.takeUnless { it.handless },sleep,benchSit,torch)?:identityPalette
         if(lockScreen!=wasLockScreen){glassPinned=false;wasLockScreen=lockScreen}
         // Use a fixed reference roll: breathing and body micro-motion must not wag the view.
         if(bedside>0f && !lockScreen && !high && vertices>0){
@@ -530,15 +620,17 @@ class GpuScene {
             Matrix.multiplyMM(vp,0,p,0,view,0)
         }
         if(lockScreen&&vertices>0)fitLockScreen(palette)
-        val outdoor=habitatKey?.first?.let(FieldTravel::isOutdoor)==true
-        val torch=IslandTorch.show(islandTorch,skyFrame?.moonMix?:0f,wetness,outdoor,
-            lockScreen,reclined,aboard,action==Action.WANDER,sandbox?.hearth==true||sandbox?.stove==true,
-            vertices>0&&rig?.hasHands()==true)
+        val torchPitch=12f
+        val tilt=torchPitch*.017453293f
+        val torchX=kotlin.math.sin(pose.yaw)*kotlin.math.sin(tilt)
+        val torchY=kotlin.math.cos(tilt)
+        val torchZ=kotlin.math.cos(pose.yaw)*kotlin.math.sin(tilt)
         var gripX=0f;var gripY=0f;var gripZ=0f
         if(torch){
-            rig?.handPosition(palette)?.let{Matrix.multiplyMV(handWorld,0,actorMatrix,0,it,0)}
+            rig?.torchGrip()?.let{Matrix.multiplyMV(handWorld,0,actorMatrix,0,it,0)}
             gripX=handWorld[0];gripY=handWorld[1];gripZ=handWorld[2]
-            glUniform4f(torchUniform,gripX,gripY+.45f*size,gripZ,IslandTorch.strength(fieldTime))
+            val wick=.36f*size
+            glUniform4f(torchUniform,gripX+torchX*wick,gripY+torchY*wick,gripZ+torchZ*wick,IslandTorch.strength(fieldTime))
         }else glUniform4f(torchUniform,0f,0f,0f,0f)
         val drawFog=outdoor&&islandCenter!=null&&skyFrame!=null
         if(drawFog){
@@ -560,8 +652,12 @@ class GpuScene {
             drawCraftProp(kind,(x+regionX)*xRange,floor,-d-regionD,xRange*scale,yRange*scale,scale,light,yaw)
         }
         if(sandbox!=null){
-            for(a in wildAnimals)drawCraftProp(a.key,(a.x+regionX)*xRange,floor+a.y*yRange,-a.d-regionD,
-                xRange*a.scale*a.spread,yRange*a.scale,a.scale,light,a.yaw)
+            for(a in wildAnimals){
+                val support=if(IslandWildlife.isGroundAnimal(a.key))
+                    craftZone?.let{IslandTerrain.height(it,a.x,a.d)}?:0f else 0f
+                drawCraftProp(a.key,(a.x+regionX)*xRange,floor+(a.y+support)*yRange,-a.d-regionD,
+                    xRange*a.scale*a.spread,yRange*a.scale,a.scale,light,a.yaw)
+            }
             val work=sandbox.active
             val site=sandbox.site
             val siteX=IslandSandbox.siteX(sandbox)
@@ -574,11 +670,22 @@ class GpuScene {
             }
             if(here && (sandbox.fireRing || sandbox.hearth)){
                 prop(if(sandbox.stove)"stone_stove" else "stone_ring",.61f,7.28f)
-                if(sandbox.hearth&&!sandbox.stove)prop("island_hearth",.61f,7.28f,.67f)
+                // This open hearth sits outside the cabin and temporary-roof footprints.
+                // Rain hides the flames, not the ring, fuel, or progression state.
+                if(sandbox.hearth&&!sandbox.stove)
+                    prop(if(wetness>.035f)"firewood" else "island_hearth",.61f,7.28f,.67f)
             }
             if(reclined&&!islandInsideSleep) {
                 if(islandMatSleep)prop("cabin_mat",room.actor.x,distance+.80f)
                 else prop("cabin_leaf_bed",room.actor.x,distance)
+            }
+            if(islandShallowDip>.10f&&!lockScreen){
+                for(i in 0..5){
+                    val a=i*1.047198f
+                    val radial=.13f+.14f*(1f-islandShallowDip)
+                    drawCraftProp("fishing_splash",room.actor.x*xRange+cos(a)*radial,
+                        floor+.037f*yRange,-distance+sin(a)*radial,.62f,.62f,.62f,light)
+                }
             }
             if(islandRainPlay>=0f&&!lockScreen){
                 val x=room.actor.x*xRange
@@ -596,6 +703,11 @@ class GpuScene {
                     val row=i/3
                     drawCraftProp("logs",(pp.x-.20f+(i%3)*.19f)*xRange,floor+row*.099f*yRange,
                         -(pp.d+.46f),xRange*.35f,yRange*.35f,.35f,light,12f)
+                }
+                for(i in 0 until sandbox.bamboo){
+                    val x=pp.x+.13f;val d=pp.d+.94f
+                    val y=IslandTerrain.height(pile.zone,x,d)
+                    drawCraftProp("bamboo_bundle",(x+regionX)*xRange,floor+(y+i*.075f)*yRange,-d-regionD,xRange,yRange,1f,light,if(i%2==0)18f else -10f)
                 }
                 for(i in 0 until sandbox.planks.coerceAtMost(10))
                     drawCraftProp("plank_supply",(pp.x+.36f)*xRange,floor+(i*.037f)*yRange,-(pp.d+.53f),
@@ -651,9 +763,13 @@ class GpuScene {
             if((builtSite||here&&sandbox.framed)&&site!=null){
                 fun cabin(key:String)=prop(IslandCabin.kind(key,sandbox.upgraded),siteX,IslandCabin.CENTER_D)
                 if(builtSite)cabin("cabin_deck")
-                if(sandbox.houseStage>=2)cabin(if(islandInsideSleep||rainShelter)"cabin_walls_cut" else "cabin_walls")
+                if(sandbox.houseStage>=2)cabin(when {
+                    cabinCutaway->"cabin_walls_low"
+                    islandInsideSleep||rainShelter->"cabin_walls_cut"
+                    else->"cabin_walls"
+                })
                 else if(sandbox.framed)prop("cabin_frame",siteX,IslandCabin.CENTER_D)
-                if(sandbox.houseStage>=3&&!islandInsideSleep)cabin(when{
+                if(sandbox.houseStage>=3&&!islandInsideSleep&&!cabinCutaway)cabin(when{
                     rainShelter->"cabin_roof_cut"
                     sandbox.roofLeaks->"cabin_roof_leak"
                     sandbox.wear.roof>=IslandDurability.ROOF_WEAR_MAX/2->"cabin_roof_worn"
@@ -672,19 +788,43 @@ class GpuScene {
                 drawCraftProp("bridge_rough",.43f*xRange,deckY,-7.9f,xRange,yRange,1f,light)
                 if(!sandbox.bridgeReady)drawCraftProp("bridge_stop",.04f*xRange,floor,-7.9f,xRange,yRange,1f,light,90f)
             }
-            if(craftZone==HouseZone.GARDEN&&cowFrame!=null) {
-                prop("cow_fence_"+cowFrame.fence.name.lowercase(java.util.Locale.ROOT),IslandCow.GATE,(IslandCow.FRONT+IslandCow.BACK)*.5f)
-                val gait=cowFrame.walk*sin(fieldTime*16f)
-                drawCraftProp("block_cow",cowFrame.position.x*xRange,floor+abs(gait)*.018f*yRange,-cowFrame.position.d,xRange,yRange,1f,light,cowFrame.yaw,gait*4f-cowFrame.bump*5f)
-                if(cowFrame.feed)prop("hay_feed",IslandCow.GATE,IslandCow.FEED_D+.30f,.82f)
+            if((craftZone==HouseZone.GARDEN||backdrop!=null)&&cowFrame!=null) {
+                val origin=IslandSurface.origin(HouseZone.GARDEN)
+                val ox=if(backdrop!=null)origin.x-backdrop.x else 0f
+                val od=if(backdrop!=null)origin.d-backdrop.d else 0f
+                val ranchClose=abs(ox+IslandCow.GATE-room.actor.x)<13f&&abs(od+IslandCow.FEED_D-room.actor.d)<15f
+                if(ranchClose){
+                    fun at(kind:String,x:Float,d:Float,scale:Float=1f,yaw:Float=0f,hop:Float=0f,roll:Float=0f){
+                        drawCraftProp(kind,(x+ox)*xRange,floor+hop*yRange,-d-od,xRange*scale,yRange*scale,scale,light,yaw,roll)
+                    }
+                    at("cow_fence_"+cowFrame.fence.name.lowercase(java.util.Locale.ROOT),IslandCow.GATE,(IslandCow.FRONT+IslandCow.BACK)*.5f)
+                    at("water_trough",IslandCow.TROUGH_X,IslandCow.TROUGH_D,.77f)
+                    val gait=cowFrame.walk*sin(fieldTime*16f)
+                    at("block_cow",cowFrame.position.x,cowFrame.position.d,1f,cowFrame.yaw,abs(gait)*.018f,gait*4f-cowFrame.bump*5f)
+                    for((i,animal) in IslandCow.animals(cowFrame.feedVisits,fieldTime).withIndex()){
+                        val step=abs(sin(fieldTime*(if(animal.species=="hen")23f else 13f)+i))*animal.walk
+                        at(animal.species,animal.position.x,animal.position.d,
+                            if(animal.species=="hen")1.10f else if(i==0).87f else .96f,animal.yaw,.025f*step)
+                    }
+                    if(cowFrame.feed)at("hay_feed",IslandCow.GATE,IslandCow.FEED_D+.30f,.82f)
+                }
             }
-            if(craftZone==HouseZone.GARDEN){
+            if(craftZone==HouseZone.GARDEN||backdrop!=null){
+                // Raised beds persist across panorama pans, like their collision footprint.
+                val garden=IslandSurface.origin(HouseZone.GARDEN)
+                val ox=if(backdrop!=null)garden.x-backdrop.x else 0f
+                val od=if(backdrop!=null)garden.d-backdrop.d else 0f
+                val sc=IslandCultivation.SOIL_SCALE
                 for((index,plot) in sandbox.cultivation.plots.withIndex()){
-                    val at=IslandCultivation.point(index)
+                    val at=IslandCultivation.soilCenter(index)
                     val stage=plot.stage(sandbox.islandMillis)
-                    if(stage!=IslandCultivation.Stage.WILD)prop("furrows",at.x,at.d+.22f,.80f)
-                    if(stage==IslandCultivation.Stage.GROWING||stage==IslandCultivation.Stage.RIPE)
-                        for(j in -1..1)prop(if(stage==IslandCultivation.Stage.RIPE)"crop" else "sprout",at.x+j*.28f,at.d+.22f,.80f)
+                    val legacy=work==IslandSandbox.Task.FARM&&index==(sandbox.cultivation.activePlot?:0)
+                    if(stage!=IslandCultivation.Stage.WILD||legacy)
+                        drawCraftProp("furrows",(at.x+ox)*xRange,floor,-at.d-od,xRange*sc,yRange*sc,sc,light)
+                    if(stage==IslandCultivation.Stage.GROWING||stage==IslandCultivation.Stage.RIPE||legacy)
+                        for(j in -1..1)drawCraftProp(
+                            if(stage==IslandCultivation.Stage.RIPE||legacy&&sandbox.elapsed>2200)"crop" else "sprout",
+                            (at.x+ox+j*.28f)*xRange,floor+.056f*sc*yRange,-at.d-od,xRange*sc,yRange*sc,sc,light)
                 }
             }
             val workZone=IslandSandbox.target(sandbox).zone
@@ -698,7 +838,16 @@ class GpuScene {
                     IslandSandbox.Task.GATHER_CLAY->prop("clay_lump",target.x-.22f,target.d+.13f,.88f)
                     IslandSandbox.Task.BUILD_HEARTH,IslandSandbox.Task.BUILD_STOVE->prop("stone",target.x-.24f,target.d+.12f,.72f)
                     IslandSandbox.Task.GATHER_GRASS->prop("sprout",target.x-.25f,target.d+.12f,.94f)
+                    IslandSandbox.Task.GATHER_BAMBOO->if(sandboxWork&&sandbox.elapsed>900)
+                        prop("bamboo_bundle",target.x+.27f,target.d+.045f,.90f,24f)
+                    IslandSandbox.Task.CUT_STAKES,IslandSandbox.Task.REPAIR_HUT->if(sandbox.bamboo>0&&sandboxWork)
+                        prop("bamboo_bundle",target.x+.35f,target.d+.12f,.86f,18f)
                     IslandSandbox.Task.DRY_HAY,IslandSandbox.Task.FEED_COW->prop("hay_feed",target.x-.22f,target.d+.12f,.85f)
+                    IslandSandbox.Task.GATHER_CRAB -> prop("wild_crab",target.x+.22f,target.d+.18f,.95f,fieldTime*30f)
+                    IslandSandbox.Task.GATHER_BIRD -> if(sandbox.elapsed<1950L)
+                        drawCraftProp("wild_sparrow",(target.x+regionX+.20f)*xRange,floor+.45f*yRange,-target.d-regionD-.25f,
+                            .78f*xRange,.78f*yRange,.78f,light,fieldTime*40f)
+                    IslandSandbox.Task.COOK_GAME -> prop("island_pot",target.x+.20f,target.d+.06f,.82f)
                     IslandSandbox.Task.FIRST_FIRE,IslandSandbox.Task.COOK_FISH -> if(!sandbox.hearth)prop("firewood",target.x+.20f,target.d+.06f,.82f)
                     IslandSandbox.Task.MAKE_KNIFE -> prop("stone",target.x-.17f,target.d+.09f,.58f)
                     IslandSandbox.Task.BUILD_DOCK,IslandSandbox.Task.BUILD_BOAT,IslandSandbox.Task.LEAF_SHELTER,IslandSandbox.Task.HUT_UPGRADE ->
@@ -712,10 +861,6 @@ class GpuScene {
                         }
                     }
                     IslandSandbox.Task.FORAGE -> if(sandbox.elapsed<850)prop(sandboxFood(sandbox),target.x-.27f,target.d+.10f,1.02f)
-                    IslandSandbox.Task.FARM -> {
-                        prop("furrows",target.x-.23f,target.d+.39f,.78f)
-                        prop(if(sandbox.elapsed>2200)"crop" else "sprout",target.x-.24f,target.d+.37f,1.10f)
-                    }
                     IslandSandbox.Task.READ_NEWS -> if(!sandboxWork)prop("drift_bottle",target.x+.22f,target.d+.29f,1.12f)
                     IslandSandbox.Task.MAKE_AXE,IslandSandbox.Task.TOY -> {
                         prop("logs",target.x+.23f,target.d+.23f,.50f)
@@ -804,7 +949,7 @@ class GpuScene {
             }
             val haveRanch=farm.cycle>0||ranch
             if(haveRanch&&cowFrame!=null){
-                prop("water_trough",1.94f,8.98f,.79f)
+                prop("water_trough",IslandCow.TROUGH_X,IslandCow.TROUGH_D,.79f)
                 prop("cow_fence_"+cowFrame.fence.name.lowercase(java.util.Locale.ROOT),IslandCow.GATE,(IslandCow.FRONT+IslandCow.BACK)*.5f)
                 val gait=cowFrame.walk*sin(fieldTime*16f)
                 drawCraftProp(if(cowFrame.eat>.42f)"cow_eating" else "cow",cowFrame.position.x*xRange,
@@ -900,8 +1045,10 @@ class GpuScene {
         }
         if(torch){
             val flicker=IslandTorch.strength(fieldTime)
-            drawCraftProp("hand_torch",gripX,gripY-.13f*size,gripZ,
-                size,size*(.98f+.05f*flicker),size,light,pose.yaw*57.3f)
+            val span=size*(.98f+.05f*flicker)
+            val grip=.13f*span
+            drawCraftProp("hand_torch",gripX-torchX*grip,gripY-torchY*grip,gripZ-torchZ*grip,
+                size,span,size,light,pose.yaw*57.29578f,pitch=torchPitch)
         }
         if(vertices>0&&!lockScreen&&playing?.carryLogs==true){
             val h=rig?.takeIf{it.hasHands()}
@@ -910,6 +1057,9 @@ class GpuScene {
                 val b=h.handPosition(palette,"left")
                 val gripWidth=kotlin.math.hypot(a[0]-b[0],a[2]-b[2])*size
                 for(i in 0..2)a[i]=(a[i]+b[i])*.5f
+                // Push only the bundle rim past the palms, in actor space. A fixed
+                // world-Z correction would show the log on the back when turning.
+                a[2]+=.11f
                 Matrix.multiplyMV(handWorld,0,actorMatrix,0,a,0)
                 val thickness=(gripWidth*1.6f).coerceIn(size*.52f,size*.92f)
                 val length=(gripWidth/.263f).coerceIn(thickness,size*3.0f)
@@ -917,7 +1067,7 @@ class GpuScene {
                     thickness,thickness,length,light,pose.yaw*57.29578f+90f,0f)
             }else {
                 // Limbless models push a short bundle on the ground instead of levitating it.
-                drawCraftProp("logs",actorMatrix[12],floor+terrain*yRange,actorMatrix[14]+.36f*size,
+                drawCraftProp("logs",actorMatrix[12]+actorMatrix[8]*.36f,floor+terrain*yRange,actorMatrix[14]+actorMatrix[10]*.36f,
                     size*.54f,size*.54f,size*.54f,light,pose.yaw*57.29578f+90f,0f)
             }
         }
@@ -973,7 +1123,7 @@ class GpuScene {
         }
         if(vertices>0&&!lockScreen&&room.action!=Action.WANDER){
             val held=when{
-                sandboxWork&&sandbox?.active==IslandSandbox.Task.CHOP&&rig?.hasHands()==true -> "axe"
+                sandboxWork&&(sandbox?.active==IslandSandbox.Task.CHOP||sandbox?.active==IslandSandbox.Task.GATHER_BAMBOO)&&rig?.hasHands()==true -> "axe"
                 sandboxWork&&sandbox?.active==IslandSandbox.Task.FORAGE&&sandbox.elapsed>=850 -> sandboxFood(sandbox)
                 sandboxWork&&sandbox?.active==IslandSandbox.Task.EAT -> sandboxFood(sandbox)
                 sandboxWork&&sandbox?.active==IslandSandbox.Task.READ_NEWS -> "drift_letter"
@@ -1280,7 +1430,7 @@ class GpuScene {
     }
     private val craftMeshes=mutableMapOf<String,Pair<Int,Int>>()
     private fun drawCraftProp(kind:String,x:Float,y:Float,z:Float,sx:Float,sy:Float,sz:Float,light:Float,yaw:Float=0f,roll:Float=0f,pitch:Float=0f){
-        val mesh=craftMeshes.getOrPut(kind){val id=IntArray(1);glGenBuffers(1,id,0);id[0] to uploadMesh(IslandCabin.mesh(kind)?:IslandLifeExtras.mesh(kind)?:SandboxAccentProps.mesh(kind)?:IslandWildlife.mesh(kind)?:BlockIslandProps.mesh(kind)?:IslandDelightProps.mesh(kind)?:StarterProps.mesh(kind)?:IslandProps.mesh(kind)?:IslandExtras.mesh(kind)?:RoomMeshes.craft(kind),id[0])}
+        val mesh=craftMeshes.getOrPut(kind){val id=IntArray(1);glGenBuffers(1,id,0);id[0] to uploadMesh(IslandCabin.mesh(kind)?:IslandLifeExtras.mesh(kind)?:SandboxAccentProps.mesh(kind)?:IslandWildlife.mesh(kind)?:IslandVignettes.mesh(kind)?:BlockIslandProps.mesh(kind)?:IslandDelightProps.mesh(kind)?:StarterProps.mesh(kind)?:IslandProps.mesh(kind)?:IslandExtras.mesh(kind)?:RoomMeshes.craft(kind),id[0])}
         Matrix.setIdentityM(m,0)
         Matrix.translateM(m,0,x,y,z)
         Matrix.rotateM(m,0,yaw,0f,1f,0f)

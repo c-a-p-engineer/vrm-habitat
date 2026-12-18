@@ -12,7 +12,7 @@ class IslandDelightPropsTest {
             assertEquals(k,m.triangleCount*9,m.xyz.size)
             assertEquals(k,m.xyz.size,m.normals!!.size)
             assertTrue(k,m.xyz.withIndex().all{(i,c)->c.isFinite()&&kotlin.math.abs(c)<if(k=="island_rod"&&i%3==1).80f else .35f})
-            assertTrue(k,m.normals.all{it.isFinite()})
+            assertTrue(k,requireNotNull(m.normals).all{it.isFinite()})
             assertTrue(k,m.xyz.filterIndexed{i,_->i%3==1}.min()>=-.004f)
             assertTrue(k,m.colors.distinct().size>=3)
         }

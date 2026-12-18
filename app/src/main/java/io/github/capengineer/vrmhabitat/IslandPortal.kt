@@ -4,6 +4,7 @@ import kotlin.math.hypot
 
 /** Bidirectional cave transition. The glade is not a normal overland routing node. */
 internal object IslandPortal {
+    val mountainThreshold=RoomPoint(0f,11.52f)
     val front=RoomPoint(0f,5.68f)
     val caveThreshold=RoomPoint(0f,14.55f)
     val caveReturn=RoomPoint(0f,13.45f)
@@ -16,20 +17,22 @@ internal object IslandPortal {
                      val transfer:IslandSandbox.Spot?=null,val returning:Boolean=false)
     fun route(stage:Int,current:HouseZone,local:RoomPoint,goal:IslandSandbox.Spot,returning:Boolean):Route {
         fun reached(mark:RoomPoint)=hypot(mark.x-local.x,mark.d-local.d)<.105f
-        if(goal.zone==HouseZone.HIDDEN_GROVE&&stage<OPEN_STAGE)
-            return Route(IslandSandbox.Spot(HouseZone.CAVE,excavation.last()),true)
-        if(goal.zone==HouseZone.HIDDEN_GROVE&&current!=HouseZone.HIDDEN_GROVE){
-            if(current!=HouseZone.CAVE)return Route(IslandSandbox.Spot(HouseZone.CAVE,front),true)
-            val mark=IslandSandbox.Spot(current,caveThreshold)
-            return Route(mark,true,if(reached(mark.point))IslandSandbox.Spot(HouseZone.HIDDEN_GROVE,groveEntry) else null)
+        val target=if(goal.zone==HouseZone.HIDDEN_GROVE&&stage<OPEN_STAGE)
+            IslandSandbox.Spot(HouseZone.CAVE,excavation.last()) else goal
+        fun gate(zone:HouseZone,mark:RoomPoint,dest:HouseZone,arrival:RoomPoint,back:Boolean=false):Route =
+            Route(IslandSandbox.Spot(zone,mark),true,
+                if(current==zone&&reached(mark))IslandSandbox.Spot(dest,arrival) else null,back)
+        return when {
+            current==HouseZone.HIDDEN_GROVE&&target.zone!=current ->
+                gate(current,groveThreshold,HouseZone.CAVE,caveReturn,true)
+            current==HouseZone.CAVE&&target.zone==HouseZone.HIDDEN_GROVE ->
+                gate(current,caveThreshold,HouseZone.HIDDEN_GROVE,groveEntry)
+            current==HouseZone.CAVE&&target.zone!=current ->
+                gate(current,front,HouseZone.MOUNTAIN,mountainThreshold,true)
+            current!=HouseZone.CAVE&&(target.zone==HouseZone.CAVE||target.zone==HouseZone.HIDDEN_GROVE)&&current!=HouseZone.HIDDEN_GROVE ->
+                gate(HouseZone.MOUNTAIN,mountainThreshold,HouseZone.CAVE,front)
+            target!=goal -> Route(target,true,returning=returning)
+            else -> Route(goal)
         }
-        if(current==HouseZone.HIDDEN_GROVE&&goal.zone!=current){
-            val mark=IslandSandbox.Spot(current,groveThreshold)
-            return Route(mark,true,if(reached(mark.point))IslandSandbox.Spot(HouseZone.CAVE,caveReturn) else null,true)
-        }
-        if(returning&&current==HouseZone.CAVE&&goal.zone!=HouseZone.CAVE){
-            if(!reached(front))return Route(IslandSandbox.Spot(HouseZone.CAVE,front),true,returning=true)
-        }
-        return Route(goal)
     }
 }

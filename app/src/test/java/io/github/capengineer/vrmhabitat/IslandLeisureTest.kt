@@ -25,4 +25,14 @@ class IslandLeisureTest {
         assertEquals(q,IslandLeisure.frame(storm,1f).point)
         assertEquals("⚡",IslandLeisure.frame(storm,0f).cue)
     }
+    @Test fun shallowDippingStaysOnTheShoreAndFinishesAtTheStart(){
+        val start=RoomPoint(.15f,11.82f)
+        val runs=(0L..120L).mapNotNull{IslandLeisure.choose(HouseZone.SEA,start,it,12L,false,false,false)}
+        val run=runs.first{it.kind==IslandLeisure.Kind.SHALLOWS}
+        val frames=(0..126).map{IslandLeisure.frame(run,it/20f)}
+        assertTrue(frames.any{it.dip>.8f&&it.cue=="💦"})
+        assertTrue(frames.all{it.point.d<IslandNavigation.SHORE_D})
+        assertEquals(start,frames.last().point)
+        assertTrue((0L..60L).all{IslandLeisure.choose(HouseZone.SEA,start,it,12L,true,true,false)==null})
+    }
 }

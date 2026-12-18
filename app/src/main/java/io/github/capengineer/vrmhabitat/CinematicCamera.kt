@@ -9,6 +9,51 @@ import kotlin.math.sin
  * This controller owns only transient offsets. Never save its output in SceneStore.
  */
 internal class CinematicCamera {
+    /** Stable offset for the normal island camera only. Keep the chosen shoulder until clear. */
+    class CabinAvoidance {
+        private var strength=0f
+        private var last=Float.NaN
+        private var side=1f
+        private var hold=0f
+        data class Frame(val amount:Float,val side:Float)
+        fun reset(){strength=0f;last=Float.NaN;hold=0f}
+        fun advance(now:Float,blocked:Boolean,preference:Float):Frame{
+            val dt=if(now.isFinite()&&last.isFinite())(now-last).coerceIn(0f,.12f)else 0f
+            if(last.isFinite()&&now<last)reset()
+            last=now
+            if(blocked){
+                if(strength<.01f)side=if(preference<0f)-1f else 1f
+                hold=.26f
+            }else hold=(hold-dt).coerceAtLeast(0f)
+            val target=if(blocked||hold>0f)1f else 0f
+            strength=target+(strength-target)*exp(-(if(target>strength)6f else 2.8f)*dt)
+            if(strength<.004f)strength=0f
+            return Frame(strength,side)
+        }
+    }
+
+    object CabinRay {
+        /** Segment–box intersection in island units. Tests all three axes; no ray allocation needed. */
+        fun blocked(eye: IslandSightline.Point, actor:IslandSightline.Point,centerX:Float,front:Float,back:Float,
+                    halfWidth:Float,height:Float):Boolean{
+            if(!eye.finite()||!actor.finite()||!centerX.isFinite()||halfWidth<=0f||height<=0f||front>=back)return false
+            // Being inside is handled by the existing sleep/shelter presentation, not by the outdoor cutaway.
+            if(actor.x in (centerX-halfWidth)..(centerX+halfWidth)&&actor.d in front..back&&actor.y<height)
+                return false
+            var start=.012f
+            var end=.975f
+            fun span(a:Float,b:Float,lo:Float,hi:Float):Boolean{
+                val delta=b-a
+                if(kotlin.math.abs(delta)<.00001f)return a in lo..hi
+                val t0=(lo-a)/delta;val t1=(hi-a)/delta
+                start=maxOf(start,minOf(t0,t1));end=minOf(end,maxOf(t0,t1))
+                return start<=end
+            }
+            return span(eye.x,actor.x,centerX-halfWidth,centerX+halfWidth)&&
+                span(eye.d,actor.d,front,back)&&span(eye.y,actor.y,0f,height)
+        }
+    }
+
     enum class Intent { OBSERVE, TRAVEL, WORK, REST, REACTION }
     private var phase = 0f
     private var previous: CameraFraming? = null

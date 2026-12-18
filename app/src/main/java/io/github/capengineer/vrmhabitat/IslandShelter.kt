@@ -6,11 +6,15 @@ internal object IslandShelter {
         CANOPY("木の葉の下へ","木の葉の下で雨宿り"),
         ROCK("岩陰へ","岩陰で雨宿り"),
         TEMPORARY("仮の屋根へ","仮の屋根で雨宿り"),
-        ROOF("小屋へ","小屋で雨宿り")
+        ROOF("小屋へ","小屋で雨宿り"),
+        HIGH_GROUND("浜を離れて高台へ","高台に避難中")
     }
     data class Refuge(val cover:Cover,val zone:HouseZone,val point:RoomPoint)
     private val rock=Refuge(Cover.ROCK,HouseZone.CAVE,RoomPoint(.33f,8.18f))
     private val canopy=Refuge(Cover.CANOPY,HouseZone.FOREST,RoomPoint(-1.89f,4.86f))
+    private val highGround=Refuge(Cover.HIGH_GROUND,HouseZone.SEA,CrescentCoast.highCamp)
+    fun stormHighGround(kind:IslandWeather.Kind,zone:HouseZone,s:IslandSandbox.State):Refuge? =
+        highGround.takeIf{kind==IslandWeather.Kind.STORM&&(zone==HouseZone.SEA||s.site==IslandSandbox.Site.BEACH)}
     const val TEMP_SCALE=.76f
     private const val TEMP_OFFSET_X=2.8f
     private const val TEMP_CENTER_D=9.85f
@@ -32,6 +36,7 @@ internal object IslandShelter {
             Refuge(Cover.ROOF,it.zone,RoomPoint(IslandSandbox.siteX(s),IslandCabin.REST_D))
         }
         if(roof!=null)return roof
+        stormHighGround(kind,zone,s)?.let{return it}
         val temp=temporary(s,fitsRoof)
         if(temp!=null)return temp
         if(kind==IslandWeather.Kind.RAIN&&zone==HouseZone.FOREST)return canopy

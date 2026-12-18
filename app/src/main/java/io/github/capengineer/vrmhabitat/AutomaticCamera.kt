@@ -4,7 +4,7 @@ import kotlin.random.Random
 
 /** Optional, temporary camera offsets. Never modifies the user's saved camera. */
 internal class AutomaticCamera(seed:Long=0L){
-    data class Frame(val camera:CameraFraming,val faceMix:Float=0f)
+    data class Frame(val camera:CameraFraming,val faceMix:Float=0f,val islandOrbit:IslandOrbit.Shot?=null)
     private val rng=Random(seed)
     private var untilNext=14f
     private var elapsed=0f

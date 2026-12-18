@@ -29,8 +29,8 @@ class IslandCowTest {
     assertEquals(start,IslandCow.decode("1:ESCAPING:-3:0"))
  }
  @Test fun onlyAnOpenGapAllowsPassageWithoutTunneling() {
-    val a=IslandCow.Point(IslandCow.GATE,8.50f)
-    val b=IslandCow.Point(IslandCow.GATE,7.05f)
+    val a=IslandCow.Point(IslandCow.GATE,IslandCow.FRONT+.72f)
+    val b=IslandCow.Point(IslandCow.GATE,IslandCow.FRONT-.73f)
     val cracked=IslandCow.sweep(a,b,IslandCow.Fence.CRACKED,.20f)
     assertTrue(cracked.d>=IslandCow.FRONT+.235f)
     assertEquals(b.d,IslandCow.sweep(a,b,IslandCow.Fence.HOLE,.20f).d,.0001f)

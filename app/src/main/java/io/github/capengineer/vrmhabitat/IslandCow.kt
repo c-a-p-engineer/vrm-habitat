@@ -3,14 +3,41 @@ package io.github.capengineer.vrmhabitat
 import kotlin.math.*
 
 internal object IslandCow {
-    const val LEFT=.72f
-    const val RIGHT=2.18f
-    const val FRONT=7.78f
-    const val BACK=9.36f
-    const val GATE=1.47f
+    const val LEFT=3.55f
+    const val RIGHT=7.35f
+    const val FRONT=9.50f
+    const val BACK=12.35f
+    const val GATE=4.95f
     const val HALF_GAP=.38f
+    const val PARTITION=11.28f
+    const val TROUGH_X=6.71f
+    const val TROUGH_D=9.87f
+    const val TROUGH_WIDTH=.48f
+    const val TROUGH_DEPTH=.27f
+    const val MAX_VISITS=4
+    val workerSpot get()=RoomPoint(GATE,FRONT-.84f)
+    data class Animal(val species:String,val position:Point,val yaw:Float,val walk:Float)
+    fun journeyFeed(s:State)=s.copy(feedVisits=(s.feedVisits+1).coerceAtMost(MAX_VISITS))
+    fun herdSize(visits:Int)=1+(if(visits>=2)1 else 0)+(if(visits>=4)1 else 0)
+    fun henCount(visits:Int)=when{visits>=4->4;visits>=2->3;visits>=1->2;else->0}
+    private val cattlePads=listOf(Point(3.98f,10.53f),Point(6.12f,10.59f))
+    private val chickenPads=listOf(Point(4.02f,11.79f),Point(4.94f,11.82f),Point(5.88f,11.81f),Point(6.81f,11.79f))
+    /** Stable identity + bounded roaming per slot; no random walk can cross a divider or an open gate. */
+    fun animals(visits:Int,time:Float):List<Animal>{
+        val seconds=if(time.isFinite())time.toDouble() else 0.0
+        fun roam(slot:Point,i:Int,hen:Boolean):Animal{
+            val step=if(hen)4.1 else 8.3
+            val phase=((seconds/step)+i*.37).rem(2.0)*PI
+            val at=Point(slot.x+sin(phase).toFloat()*(if(hen).24f else .20f),
+                slot.d+cos(phase).toFloat()*(if(hen).19f else .21f))
+            val yaw=(atan2(cos(phase),-sin(phase))*180.0/PI).toFloat()
+            return Animal(if(hen)"hen" else "block_cow",at,yaw,(.22f+.78f*abs(cos(phase).toFloat())).coerceAtMost(1f))
+        }
+        return cattlePads.take(herdSize(visits)-1).mapIndexed{i,p->roam(p,i,false)}+
+            chickenPads.take(henCount(visits)).mapIndexed{i,p->roam(p,i+2,true)}
+    }
     const val COW_RADIUS=.235f
-    const val FEED_D=8.68f
+    const val FEED_D=10.27f
     enum class Fence { SOUND, CRACKED, HOLE, PATCHED }
     enum class Phase(val ms:Long,val fence:Fence) {
         GRAZE(6200,Fence.SOUND), BUMP(2400,Fence.SOUND), CRACK(2100,Fence.CRACKED), OPEN(1050,Fence.HOLE),
@@ -18,32 +45,32 @@ internal object IslandCow {
         EAT(3700,Fence.HOLE), REPAIR(2900,Fence.PATCHED), WILD_WAIT(1,Fence.HOLE)
     }
     data class Point(val x:Float,val d:Float)
-    data class State(val phase:Phase=Phase.GRAZE,val elapsedMs:Long=0,val completed:Int=0,val feedQueued:Boolean=false)
+    data class State(val phase:Phase=Phase.GRAZE,val elapsedMs:Long=0,val completed:Int=0,val feedQueued:Boolean=false,val feedVisits:Int=0)
     data class Frame(val position:Point,val yaw:Float,val walk:Float,val eat:Float,
-                     val fence:Fence,val feed:Boolean,val phase:Phase,val bump:Float=0f)
+                     val fence:Fence,val feed:Boolean,val phase:Phase,val bump:Float=0f,val feedVisits:Int=0)
     private val home=Point(GATE,FEED_D)
     private val near=Point(GATE,FRONT+.34f)
-    private val out=Point(GATE,7.14f)
+    private val out=Point(GATE,FRONT-.64f)
     fun advance(s:State,deltaMs:Long,visible:Boolean,offerFeed:Boolean=false,repair:Boolean=false,autoCare:Boolean=true,letStray:Boolean=true):State {
         if(!visible||deltaMs<=0)return s
         val phase=s.phase
-        if(phase==Phase.WILD_WAIT)return if(offerFeed)State(Phase.RETURN,0,s.completed)else s
+        if(phase==Phase.WILD_WAIT)return if(offerFeed)s.copy(phase=Phase.RETURN,elapsedMs=0,feedQueued=false)else s
         val elapsed=s.elapsedMs.coerceIn(0,phase.ms-1)+deltaMs.coerceAtMost(180)
         if(phase==Phase.OUTSIDE){
             val queued=s.feedQueued||offerFeed
-            if(queued&&elapsed>=4900)return State(Phase.RETURN,0,s.completed)
+            if(queued&&elapsed>=4900)return s.copy(phase=Phase.RETURN,elapsedMs=0,feedQueued=false)
             if(autoCare&&elapsed>=phase.ms){
                 // First visit demonstrates automatic care. Every third visit
                 // thereafter, the same individual stays at the outside waypoint.
                 val keepOutside=letStray&&s.completed%3==1
-                return State(if(keepOutside)Phase.WILD_WAIT else Phase.RETURN,0,s.completed)
+                return s.copy(phase=if(keepOutside)Phase.WILD_WAIT else Phase.RETURN,elapsedMs=0,feedQueued=false)
             }
             return s.copy(elapsedMs=elapsed.coerceAtMost(phase.ms-1),feedQueued=queued)
         }
         if(phase==Phase.EAT&&!autoCare&&!repair)return s.copy(elapsedMs=elapsed.coerceAtMost(phase.ms-1))
         if(elapsed<phase.ms)return s.copy(elapsedMs=elapsed)
-        if(phase==Phase.REPAIR)return State(completed=if(s.completed<Int.MAX_VALUE)s.completed+1 else s.completed)
-        return State(Phase.entries[phase.ordinal+1],0,s.completed)
+        if(phase==Phase.REPAIR)return State(completed=if(s.completed<Int.MAX_VALUE)s.completed+1 else s.completed,feedVisits=s.feedVisits)
+        return s.copy(phase=Phase.entries[phase.ordinal+1],elapsedMs=0,feedQueued=false)
     }
     fun canRescue(s:State)=s.phase==Phase.WILD_WAIT||s.phase==Phase.OUTSIDE
     private fun smooth(t:Float):Float{val x=t.coerceIn(0f,1f);return x*x*(3f-2f*x)}
@@ -70,7 +97,7 @@ internal object IslandCow {
         }
         val eat=if(s.phase==Phase.EAT) smooth(t*7f)*(1f-smooth((t-.86f)*8f)) else 0f
         val bump=if(s.phase==Phase.BUMP)sin(((t-.66f)/.34f).coerceIn(0f,1f)*PI.toFloat()).coerceAtLeast(0f) else 0f
-        return Frame(p,y,w,eat,s.phase.fence,s.phase==Phase.RETURN||s.phase==Phase.EAT,s.phase,bump)
+        return Frame(p,y,w,eat,s.phase.fence,s.phase==Phase.RETURN||s.phase==Phase.EAT,s.phase,bump,s.feedVisits)
     }
     private fun segmentHit(p:Point,ax:Float,ad:Float,bx:Float,bd:Float,r:Float):Boolean {
         val dx=bx-ax;val dd=bd-ad
@@ -82,7 +109,9 @@ internal object IslandCow {
         if(!p.x.isFinite()||!p.d.isFinite()||!radius.isFinite()||radius<0f)return true
         val r=radius+.035f
         if(segmentHit(p,LEFT,FRONT,LEFT,BACK,r)||segmentHit(p,RIGHT,FRONT,RIGHT,BACK,r)||
-           segmentHit(p,LEFT,BACK,RIGHT,BACK,r))return true
+           segmentHit(p,LEFT,BACK,RIGHT,BACK,r)||
+           segmentHit(p,LEFT,PARTITION,RIGHT,PARTITION,r))return true
+        if(abs(p.x-TROUGH_X)<TROUGH_WIDTH*.5f+r&&abs(p.d-TROUGH_D)<TROUGH_DEPTH*.5f+r)return true
         if(fence!=Fence.HOLE)return segmentHit(p,LEFT,FRONT,RIGHT,FRONT,r)
         return segmentHit(p,LEFT,FRONT,GATE-HALF_GAP,FRONT,r)||segmentHit(p,GATE+HALF_GAP,FRONT,RIGHT,FRONT,r)
     }
@@ -101,16 +130,17 @@ internal object IslandCow {
         }
         return safe
     }
-    fun encode(s:State)=listOf("1",s.phase.name,s.elapsedMs.toString(),s.completed.toString(),if(s.feedQueued)"Y" else "N").joinToString(":")
+    fun encode(s:State)=listOf("2",s.phase.name,s.elapsedMs.toString(),s.completed.toString(),if(s.feedQueued)"Y" else "N",s.feedVisits.toString()).joinToString(":")
     fun decode(raw:String?):State {
         if(raw==null||raw.length>88)return State()
-        val p=raw.split(':');if(p.size!=5||p[0]!="1")return State()
+        val p=raw.split(':');if(!((p.size==5&&p[0]=="1")||(p.size==6&&p[0]=="2")))return State()
         val phase=Phase.entries.firstOrNull{it.name==p[1]}?:return State()
         val elapsed=p[2].toLongOrNull()?.takeIf{it in 0 until phase.ms}?:return State()
         val count=p[3].toIntOrNull()?.takeIf{it>=0}?:return State()
         val queued=when(p[4]){"Y"->true;"N"->false;else->return State()}
         if(queued&&phase!=Phase.OUTSIDE)return State()
-        return State(phase,elapsed,count,queued)
+        val visits=if(p[0]=="1")0 else p[5].toIntOrNull()?.takeIf{it in 0..MAX_VISITS}?:return State()
+        return State(phase,elapsed,count,queued,visits)
     }
     @Synchronized fun saveIfCurrent(expected:State,next:State,read:()->String?,write:(String)->Boolean):Boolean =
         decode(read())==expected&&write(encode(next))

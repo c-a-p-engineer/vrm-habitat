@@ -12,7 +12,7 @@ class BlockIslandPropsTest {
             assertEquals(k,m.triangleCount*9,m.xyz.size)
             assertEquals(k,m.xyz.size,m.normals!!.size)
             assertTrue(k,m.xyz.all{it.isFinite()})
-            assertTrue(k,m.normals.all{it.isFinite()})
+            assertTrue(k,requireNotNull(m.normals).all{it.isFinite()})
             assertTrue(k,m.colors.distinct().size>=3)
             assertTrue(k,m.xyz.filterIndexed{i,_->i%3==1}.min()>=0f)
         }

@@ -20,6 +20,16 @@ internal object IslandLifeExtras {
         }
         val old=0x826354;val wood=0xa47b55;val pale=0xd1a97b
         when(key) {
+            "bamboo_bundle" -> {
+                // Short green culms with six pale joints, exposed ends and a fibre tie.
+                for(i in -1..1) {
+                    val z=i*.073f;val y=if(i==0).04f else .014f
+                    box(0f,y,z,.55f,.060f,.058f,if(i==0)0x91ad62 else 0x719b50)
+                    for(j in -2..2)box(j*.101f,y-.004f,z,.019f,.068f,.068f,0xb0c879)
+                    for(s in listOf(-1,1))box(s*.279f,y+.012f,z,.012f,.034f,.031f,0x495035)
+                }
+                box(.032f,.006f,0f,.050f,.105f,.222f,0xb59765)
+            }
             "open_plot" -> for(i in -2..2)box(i*.23f,.002f,0f,.212f,.012f,.88f,if(i%2==0)0xb29974 else 0xa89170)
             "leaf_lean","wing_canopy" -> {
                 for(a in listOf(-.47f,.47f)){

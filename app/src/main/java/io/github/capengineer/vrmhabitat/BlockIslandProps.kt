@@ -141,7 +141,7 @@ internal object BlockIslandProps {
                     }
                 }
                 "furrows" -> {
-                    brick(0f,.001f,0f,1.28f,.056f,.87f,SOIL,.017f)
+                    brick(0f,.001f,0f,IslandCultivation.SOIL_WIDTH,.056f,IslandCultivation.SOIL_DEPTH,SOIL,.017f)
                     for(z in listOf(-.25f,0f,.25f)){
                         brick(0f,.054f,z,1.12f,.032f,.110f,0xB4835C,.015f)
                         for(x in listOf(-.42f,-.20f,0f,.20f,.42f))

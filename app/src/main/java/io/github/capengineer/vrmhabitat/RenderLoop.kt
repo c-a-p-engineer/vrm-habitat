@@ -31,6 +31,8 @@ class RenderLoop(private val context:Context,private val lockScreenActive:()->Bo
     private val tumble=OrientationTumble()
     private val autoCamera=AutomaticCamera(SystemClock.elapsedRealtime())
     private val cinema=CinematicCamera()
+    private val islandOrbit=IslandOrbit()
+    private var orbitPauseUntil=0L
     private val farmPrefs=context.getSharedPreferences("island_life",Context.MODE_PRIVATE)
     private val power=context.getSystemService(android.os.PowerManager::class.java)
     private val islandPower=IslandPower()
@@ -127,11 +129,30 @@ class RenderLoop(private val context:Context,private val lockScreenActive:()->Bo
     }
     internal fun showSandboxDemo()=submit {
         if(homeSurface())return@submit
+        replayVignette=null;vignette=null
         sandboxDemo=IslandSandbox.start(java.util.Random().nextLong())
         encounter=null;finishedTask=null;outcomeLine=null;previewProvisions=IslandProvisions.State()
         sandboxWake=0f;sandboxBornAt=-1L;displayZone=HouseZone.SEA;lastSurface=null;localPoint=IslandSandbox.spawn(requireNotNull(sandboxDemo)).point;worldJourney.snap(HouseZone.SEA,localPoint);nav.clear();cachedWanderBeat=Long.MIN_VALUE
         elapsedHome=0f;lastFrame=0L;sandboxFinishedAt=-100_000L;director.select(Action.AUTO)
         cinema.reset();schedule()
+    }
+    private var replayVignette:IslandVignettes.Event?=null
+    internal fun replayVignette(event:IslandVignettes.Event)=submit {
+        if(homeSurface())return@submit
+        replayVignette=event
+        sandboxDemo=IslandSandbox.start(22L).copy(count=24L,caveStage=if(event.zone==HouseZone.HIDDEN_GROVE)3 else 1,bridgeStage=2)
+        displayZone=event.zone
+        localPoint=when(event.zone){
+            HouseZone.HIDDEN_GROVE->IslandPortal.groveLookout
+            HouseZone.CAVE->RoomPoint(0f,7.90f)
+            HouseZone.RIVER->RoomPoint(-.74f,6.35f)
+            else->RoomPoint(0f,7.16f)
+        }
+        vignette=IslandVignettes.Run(event,localPoint,1f)
+        finishedTask=null;encounter=null;boarOrigin=null;leisure=null;islandRefuge=null;returningFromGrove=false
+        nav.clear();worldJourney.snap(displayZone,localPoint);lastSurface=IslandSurface.origin(displayZone)
+        fieldTime=0f;houseGait=RoomGait();footprints.clear()
+        director.select(Action.AUTO);autoCamera.manual();cinema.reset();schedule()
     }
     private var nextGiftRead=0L
     private var founding:IslandFounding.State?=null
@@ -178,7 +199,14 @@ class RenderLoop(private val context:Context,private val lockScreenActive:()->Bo
         savedSettlement=settlement
         if(wasSurveying&&settlement.phase==IslandSettlement.Phase.READY){craft=worldStore.load(craft.mode);savedCraft=craft}
     }
-    private val islandEvents=IslandEvents()
+    private val vignetteDirector by lazy {
+        val catalog=runCatching {
+            IslandVignettes.load(context)
+        }.getOrElse { android.util.Log.w("VRM Habitat","Could not load optional island events",it);emptyList() }
+        IslandVignettes.Director(catalog)
+    }
+    private var vignette:IslandVignettes.Run?=null
+    private var vignetteBeat=Long.MIN_VALUE
     private var demonstration:CraftWorld.State?=null
     private val footprints=IslandFootprints.Trail()
     private var houseGait=RoomGait()
@@ -322,7 +350,7 @@ class RenderLoop(private val context:Context,private val lockScreenActive:()->Bo
         eglSwapInterval(display,1)
         scene=GpuScene().also{it.init();it.setRoomTheme(selectedRoomTheme);it.upload(geometry);if(props!=null)it.uploadProp(props)}
     }
-    fun manualCamera()=submit{autoCamera.manual();schedule()}
+    fun manualCamera()=submit{autoCamera.manual();orbitPauseUntil=SystemClock.elapsedRealtime()+20000L;schedule()}
     fun model(g:Geometry?)=submit{geometry=g;scene?.upload(g);schedule()}
     fun settings(s:SceneSettings)=submit{
         if(s.camera!=settings.camera || s.modelScale!=settings.modelScale || s.modelX!=settings.modelX || s.modelY!=settings.modelY)autoCamera.manual()
@@ -330,8 +358,9 @@ class RenderLoop(private val context:Context,private val lockScreenActive:()->Bo
     }
     fun visible(v:Boolean)=submit{
         if(visible&&!v){persistSandbox();if(homeSurface())worldStore.saveProvisions(provisions);saveCow();giftStore.sample(SystemClock.elapsedRealtime(),false)}
+        if(visible&&!v)residentStatusWriter?.flush(SystemClock.elapsedRealtime())
         visible=v
-        if(!v){tumble.clear();autoCamera.pause();cinema.reset();surpriseAt=null}
+        if(!v){tumble.clear();autoCamera.pause();cinema.reset();islandOrbit.reset();surpriseAt=null}
         else if(homeSurface()){sandboxSaved=worldStore.sandbox();sandbox=sandboxSaved;provisions=worldStore.provisions();if(farmKey.isEmpty())loadFarm(CraftWorld.Mode.EMPTY)}
         lastFrame=0L;lockCheckAt=Long.MIN_VALUE;schedule()
     }
@@ -350,7 +379,7 @@ class RenderLoop(private val context:Context,private val lockScreenActive:()->Bo
             strongShake=strong;surpriseAt=now;lastSurpriseAt=now;schedule()
         }
     }
-    fun action(a:Action)=submit{demoFounding=null;forageDemo=false;forage=null;islandDemo=null;demonstration=null;tappedZone=null;forcedBedside=false;manualHomeActivity=null;manualToysUntil=0L;demoHome=false;priorHomeActivity=null;autoCamera.manual();director.select(a);if(a==Action.PLAY)roomPlay.request()else roomPlay.cancel();schedule()}
+    fun action(a:Action)=submit{if(replayVignette!=null){replayVignette=null;vignette=null;sandboxDemo=null};demoFounding=null;forageDemo=false;forage=null;islandDemo=null;demonstration=null;tappedZone=null;forcedBedside=false;manualHomeActivity=null;manualToysUntil=0L;demoHome=false;priorHomeActivity=null;autoCamera.manual();director.select(a);if(a==Action.PLAY)roomPlay.request()else roomPlay.cancel();schedule()}
     fun roomTheme(theme:RoomTheme)=submit{selectedRoomTheme=theme;scene?.setRoomTheme(theme);schedule()}
     fun room(items:List<RoomItem>,prop:Geometry?)=submit{
         if(items!=layoutItems){layoutItems=items.toList();roomPlay.replace(layoutItems)}
@@ -364,6 +393,7 @@ class RenderLoop(private val context:Context,private val lockScreenActive:()->Bo
         handler.removeCallbacks(frame)
         if(visible&&scene!=null&&!closed&&width>0&&height>0)handler.post(frame)
     }
+    private var residentStatusWriter:IslandResidentStatus.Store?=null
     private fun drawSandbox(sc:GpuScene,now:Long,dt:Float){
         val homeVisible=homeSurface()&&visible&&!lockScreen&&power?.isInteractive==true
         val demo=sandboxDemo!=null&&!homeSurface()
@@ -371,10 +401,20 @@ class RenderLoop(private val context:Context,private val lockScreenActive:()->Bo
         var state=if(homeSurface())sandbox else sandboxDemo?:IslandSandbox.start(12L)
         val priorState=state
         state=IslandSandbox.explore(state,(dt*1000).toLong(),active)
-        val weather=if(demo||state.count==0L)IslandWeather.Kind.CLEAR else islandWeather
+        val replay=replayVignette.takeIf{demo}
+        val weather=when(replay?.weather){
+            IslandVignettes.Weather.WET->IslandWeather.Kind.RAIN
+            IslandVignettes.Weather.STORM->IslandWeather.Kind.STORM
+            else->if(demo||state.count==0L)IslandWeather.Kind.CLEAR else islandWeather
+        }
         val rain=weather.wet&&state.count>0L
+        val eventMinute=when(replay?.time){
+            IslandVignettes.Time.DAWN->360;IslandVignettes.Time.DAY->780
+            IslandVignettes.Time.DUSK->1080;IslandVignettes.Time.NIGHT->1320
+            else->shownMinute
+        }
         if(!active||(!rain&&leisure?.kind in setOf(IslandLeisure.Kind.RAIN,IslandLeisure.Kind.THUNDER))||
-            (rain&&leisure?.kind in setOf(IslandLeisure.Kind.CAMERA,IslandLeisure.Kind.CRAB))) {leisure=null;leisureSeconds=0f}
+            (rain&&leisure?.kind in setOf(IslandLeisure.Kind.CAMERA,IslandLeisure.Kind.CRAB,IslandLeisure.Kind.SHALLOWS))) {leisure=null;leisureSeconds=0f}
         if(!rain)rainPlayed=false
         if(weather!=IslandWeather.Kind.STORM||!active)stormBeganAt=0L
         else if(stormBeganAt==0L)stormBeganAt=now
@@ -395,8 +435,17 @@ class RenderLoop(private val context:Context,private val lockScreenActive:()->Bo
         if(encounter!=null&&now-encounterAt>=7500L)encounter=null
         if(now-resultAt>3300L){outcomeLine=null;unlockedBadge=null}
         val showEncounter=encounter?.takeIf{active}
+        if(active)vignetteDirector.tick(dt)
+        vignette?.let {
+            it.elapsed+=dt
+            if(!active||displayZone!=it.event.zone||it.elapsed>=it.event.motion.seconds||
+                (replay==null&&(rain!=it.underCover))||showEncounter!=null) {
+                if(active&&homeVisible&&it.elapsed>=it.event.motion.seconds)IslandVignetteLog.record(context,it.event,dayNumber,shownMinute)
+                vignette=null;nav.clear()
+            }
+        }
         if(!active||rain){boarOrigin=null;boarSeconds=0f}
-        if(active&&!rain&&state.active==null&&finishedTask!=IslandSandbox.Task.REST&&showEncounter==null&&state.count!=checkedBoarBeat){
+        if(active&&replay==null&&!rain&&vignette==null&&state.active==null&&finishedTask!=IslandSandbox.Task.REST&&showEncounter==null&&state.count!=checkedBoarBeat){
             checkedBoarBeat=state.count
             if(boarOrigin==null&&IslandBoar.shouldStart(displayZone,state.count,state.seed,localPoint)){
                 boarOrigin=localPoint;boarSeconds=0f
@@ -409,7 +458,9 @@ class RenderLoop(private val context:Context,private val lockScreenActive:()->Bo
         val wildEvent=boarOrigin?.let{IslandBoar.frame(it,boarSeconds)}
         val recovering=wildEvent!=null&&boarSeconds>=IslandBoar.DURATION&&
             Math.floorMod(state.seed xor state.count,4L)==0L
-        val returning=active&&displayZone==HouseZone.SEA&&localPoint.d>12.22f&&state.active==null&&finishedTask==IslandSandbox.Task.BOAT_FISH&&now-sandboxFinishedAt>=1350L&&showEncounter==null
+        val seaDock=RoomPoint(-.40f,12.18f)
+        val returning=active&&state.canLaunch&&displayZone==HouseZone.SEA&&localPoint.d>12.22f&&showEncounter==null&&
+            ((state.active==null&&finishedTask?.needsBoat==true&&now-sandboxFinishedAt>=1350L)||(rain&&state.active?.needsBoat==true))
         var mealState=if(demo)previewProvisions else provisions
         val actorNear=geometry!=null
         val wasUnplanned=state.active==null
@@ -417,13 +468,20 @@ class RenderLoop(private val context:Context,private val lockScreenActive:()->Bo
             sandboxBornAt=now
             if(homeVisible)worldStore.pinSandbox(state)
         }
-        if(active&&!rain&&leisure==null&&showEncounter==null&&wildEvent==null&&!returning&&wasUnplanned&&
+        if(active&&replay==null&&!rain&&vignette==null&&leisure==null&&showEncounter==null&&wildEvent==null&&!returning&&
+            wasUnplanned&&state.count>0&&vignetteBeat!=state.count&&
+            now-sandboxFinishedAt>=1350L&&!mealState.hungry&&worldJourney.isSettled()){
+            vignetteBeat=state.count
+            vignette=vignetteDirector.start(displayZone,localPoint,IslandVignettes.trigger(finishedTask?:state.journal.lastOrNull()?.task),
+                weather,shownMinute,state.seed,state.count)
+        }
+        if(active&&replay==null&&!rain&&vignette==null&&leisure==null&&showEncounter==null&&wildEvent==null&&!returning&&wasUnplanned&&
             now-sandboxFinishedAt>=1350L&&leisureAfterCount!=state.count&&!mealState.hungry){
             leisureAfterCount=state.count
             leisure=IslandLeisure.choose(displayZone,localPoint,state.seed,state.count,false,false,false)
         }
         val settling=state.count==0L&&wasUnplanned&&(sandboxBornAt<0L||now-sandboxBornAt<2400L)
-        if(active&&showEncounter==null&&wildEvent==null&&!returning&&leisure==null&&!settling&&now-sandboxFinishedAt>=1350L){
+        if(active&&replay==null&&showEncounter==null&&wildEvent==null&&!returning&&leisure==null&&vignette==null&&!settling&&now-sandboxFinishedAt>=1350L){
             state=IslandSandbox.plan(state,dayNumber,hungry=mealState.hungry,wet=rain,preferFeed=wildFeedRequested)
             if(wasUnplanned&&state.active!=null){
                 if(demo)sandboxDemo=state else {sandbox=state;persistSandbox();state=sandbox}
@@ -433,13 +491,16 @@ class RenderLoop(private val context:Context,private val lockScreenActive:()->Bo
         val holding=returning||showEncounter!=null||(state.active==null&&finishedTask!=null&&now-sandboxFinishedAt<1350L)
         val restIndoors=state.houseStage>=3&&(!rain||!state.roofLeaks)&&state.site!=null&&settings.modelScale<=1.25f
         val temporary=IslandShelter.temporary(state,settings.modelScale<=1.25f)
-        val restZone=state.site?.zone?:HouseZone.SEA
+        val fallbackRestZone=state.site?.zone?:HouseZone.SEA
+        val stormRest=if(restIndoors)null else IslandShelter.stormHighGround(weather,fallbackRestZone,state)
+        val restZone=stormRest?.zone?:fallbackRestZone
         val restCenter=IslandSandbox.siteX(state)
-        val restAim=if(restIndoors)RoomPoint(restCenter,IslandCabin.REST_D)
+        val restAim=if(stormRest!=null)stormRest.point
+            else if(restIndoors)RoomPoint(restCenter,IslandCabin.REST_D)
             else if(temporary!=null)temporary.point
             else RoomPoint((restCenter-.12f).coerceIn(-.85f,.80f),7.55f)
         if(!rain||weather!=islandRefugeWeather)islandRainVisitSeconds=0f
-        val needsShelter=active&&!holding&&wildEvent==null&&rain&&task !in setOf(IslandSandbox.Task.BOAT_FISH,IslandSandbox.Task.CROSS,IslandSandbox.Task.REST)&&
+        val needsShelter=active&&replay==null&&!holding&&wildEvent==null&&rain&&task !in setOf(IslandSandbox.Task.CROSS,IslandSandbox.Task.REST)&&
             (weather==IslandWeather.Kind.STORM || islandRainVisitSeconds<18f)
         if(!needsShelter){islandRefuge=null;islandRefugeWeather=weather}
         else if(islandRefuge==null||islandRefugeWeather!=weather){
@@ -447,20 +508,38 @@ class RenderLoop(private val context:Context,private val lockScreenActive:()->Bo
             islandRefugeWeather=weather
         }
         val refuge=islandRefuge
+        // A short, stationary reaction can occur on the way to cover. No walking
+        // away from the route, passing through the shelter, or advancing the job.
+        if(active&&replay==null&&rain&&refuge!=null&&displayZone!=refuge.zone&&
+            vignette==null&&showEncounter==null&&wildEvent==null&&leisure==null&&worldJourney.isSettled()){
+            vignette=vignetteDirector.start(displayZone,localPoint,IslandVignettes.trigger(finishedTask?:task),
+                weather,eventMinute,state.seed,state.count,true,weatherOnly=true)
+        }
         if(active&&rain&&!rainPlayed&&leisure==null&&refuge!=null&&displayZone==refuge.zone&&
             hypot(localPoint.x-refuge.point.x,localPoint.d-refuge.point.d)<.27f){
             leisure=IslandLeisure.choose(displayZone,localPoint,state.seed,state.count,true,weather==IslandWeather.Kind.STORM,true)
             rainPlayed=leisure!=null
         }
+        if(active&&rain&&refuge!=null&&leisure==null&&vignette==null&&showEncounter==null&&wildEvent==null&&
+            displayZone==refuge.zone&&hypot(localPoint.x-refuge.point.x,localPoint.d-refuge.point.d)<.23f){
+            vignette=vignetteDirector.start(displayZone,localPoint,IslandVignettes.trigger(finishedTask?:task),weather,eventMinute,state.seed,state.count,true,weatherOnly=true)
+        }
         val play=leisure?.let{IslandLeisure.frame(it,leisureSeconds)}
-        var spot=if(play!=null)IslandSandbox.Spot(requireNotNull(leisure).zone,play.point)
+        val vignetteFrame=vignette?.let(IslandVignettes::frame)
+        var spot=if(vignetteFrame!=null)IslandSandbox.Spot(displayZone,vignetteFrame.point)
+            else if(play!=null)IslandSandbox.Spot(requireNotNull(leisure).zone,play.point)
             else if(wildEvent!=null)IslandSandbox.Spot(HouseZone.FOREST,wildEvent.resident)
             else if(refuge!=null)IslandSandbox.Spot(refuge.zone,refuge.point)
+            else if(replay!=null)IslandSandbox.Spot(displayZone,localPoint)
             else if(holding)IslandSandbox.Spot(displayZone,
-            if(returning)RoomPoint(-.40f,12.18f) else if(showEncounter==IslandProvisions.Event.BEES)RoomPoint((encounterPoint.x+.7f).coerceIn(-.7f,.7f),encounterPoint.d-.9f) else localPoint)
-            else if(task==IslandSandbox.Task.REST&&rain&&state.roofLeaks)IslandSandbox.Spot(HouseZone.CAVE,RoomPoint(.33f,8.18f))
+            if(returning)seaDock else if(showEncounter==IslandProvisions.Event.BEES)RoomPoint((encounterPoint.x+.7f).coerceIn(-.7f,.7f),encounterPoint.d-.9f) else localPoint)
+            else if(task==IslandSandbox.Task.REST&&stormRest==null&&rain&&state.roofLeaks)IslandSandbox.Spot(HouseZone.CAVE,RoomPoint(.33f,8.18f))
             else if(task==IslandSandbox.Task.REST)IslandSandbox.Spot(restZone,restAim) else IslandSandbox.target(state,false)
-        if(stormPulse!=null&&refuge!=null&&play==null)spot=IslandSandbox.Spot(displayZone,localPoint)
+        // Reach the pier on land before the island resident can enter the coastal water.
+        val unboarded=task?.needsBoat==true&&state.canLaunch&&!rain&&!holding&&
+            (displayZone!=HouseZone.SEA||localPoint.d<12.00f)
+        if(unboarded&&vignetteFrame==null&&play==null&&wildEvent==null&&refuge==null)spot=IslandSandbox.Spot(HouseZone.SEA,seaDock)
+        if(stormPulse!=null&&refuge!=null&&play==null&&vignetteFrame==null)spot=IslandSandbox.Spot(displayZone,localPoint)
         var portal=if(lockScreen)IslandPortal.Route(spot)else
             IslandPortal.route(state.caveStage,displayZone,localPoint,spot,returningFromGrove)
         portal.transfer?.let { threshold ->
@@ -473,9 +552,9 @@ class RenderLoop(private val context:Context,private val lockScreenActive:()->Bo
         returningFromGrove=portal.returning
         spot=portal.waypoint
         val before=displayZone
-        val fenceVisible=state.journal.any{it.task==IslandSandbox.Task.FEED_COW}||task==IslandSandbox.Task.FEED_COW
+        val fenceVisible=cow.feedVisits>0||state.journal.any{it.task==IslandSandbox.Task.FEED_COW}||task==IslandSandbox.Task.FEED_COW
         val field=nav.terrain(state,if(fenceVisible)IslandCow.frame(cow).fence else null)
-        if(active&&task==IslandSandbox.Task.WANDER&&!holding&&refuge==null&&wildEvent==null&&play==null&&IslandSurface.isSurface(before)){
+        if(active&&task==IslandSandbox.Task.WANDER&&!holding&&refuge==null&&wildEvent==null&&play==null&&vignetteFrame==null&&IslandSurface.isSurface(before)){
             if(cachedWanderBeat!=state.count||cachedWanderZone!=before){
                 cachedWanderBeat=state.count;cachedWanderZone=before
                 val world=IslandNavigation.world(before,localPoint)
@@ -490,7 +569,7 @@ class RenderLoop(private val context:Context,private val lockScreenActive:()->Bo
         // This is not a movement route and cannot be used to cross a water body.
         if(IslandSurface.isSurface(before)&&!lockScreen&&worldJourney.isSettled()){
             val current=IslandNavigation.world(before,localPoint)
-            val boating=state.boat&&before==HouseZone.SEA&&(task==IslandSandbox.Task.BOAT_FISH||returning)
+            val boating=state.canLaunch&&before==HouseZone.SEA&&((task?.needsBoat==true&&!rain&&!unboarded)||returning)
             if(!field.safe(current,boating))field.standNear(current,boating)?.let{
                 localPoint=IslandNavigation.local(before,it);worldJourney.snap(before,localPoint);nav.clear()
             }
@@ -513,8 +592,8 @@ class RenderLoop(private val context:Context,private val lockScreenActive:()->Bo
         if(active)sandboxWake+=dt
         val fordApproach=state.bridgeBuilt&&!state.bridgeReady&&
             (zone==HouseZone.RIVER||goal==HouseZone.RIVER)&&transferring
-        val targetRaw=if(lockScreen)RoomPoint(0f,6.1f) else if(returning)RoomPoint(-.40f,12.18f) else spot.point
-        val boatPermission=state.boat&&zone==HouseZone.SEA&&(task==IslandSandbox.Task.BOAT_FISH||returning)
+        val targetRaw=if(lockScreen)RoomPoint(0f,6.1f) else if(returning)seaDock else spot.point
+        val boatPermission=state.canLaunch&&zone==HouseZone.SEA&&((task?.needsBoat==true&&!rain&&!unboarded)||returning)
         val safeMotion=IslandSurface.isSurface(zone)&&!lockScreen&&!transferring
         val target=if(safeMotion){
             val start=IslandNavigation.world(zone,localPoint)
@@ -524,30 +603,33 @@ class RenderLoop(private val context:Context,private val lockScreenActive:()->Bo
         val previous=priorLocal
         val dx=target.x-localPoint.x;val dz=target.d-localPoint.d
         val gap=hypot(dx,dz)
-        val footing=IslandFooting.at(zone,localPoint,state.bridgeReady,weatherTransition.rain)
+        val footing=if(outdoors)IslandFooting.atWorld(zone,RoomPoint(surface.center.x+localPoint.x,
+            surface.center.d+localPoint.d),state.bridgeReady,weatherTransition.rain)
+            else IslandFooting.at(zone,localPoint,state.bridgeReady,weatherTransition.rain)
         val slope=if(safeMotion)kotlin.math.abs(IslandTerrain.height(zone,target.x,target.d)-IslandTerrain.height(zone,localPoint.x,localPoint.d)) else 0f
-        val strideSpeed=(if(play!=null)play.speed else if(refuge!=null&&weather==IslandWeather.Kind.STORM)2.22f else if(task==IslandSandbox.Task.CROSS)1.12f else if(showEncounter==IslandProvisions.Event.BEES||wildEvent?.phase==IslandBoar.Phase.RETREAT)2f else 1.42f)*footing.speed*(1f-slope*.55f).coerceAtLeast(.78f)
+        val strideSpeed=(if(vignetteFrame!=null)requireNotNull(vignette).event.motion.speed else if(play!=null)play.speed else if(refuge!=null&&weather==IslandWeather.Kind.STORM)2.22f else if(task==IslandSandbox.Task.CROSS)1.12f else if(showEncounter==IslandProvisions.Event.BEES||wildEvent?.phase==IslandBoar.Phase.RETREAT)2f else 1.42f)*footing.speed*(1f-slope*.55f).coerceAtLeast(.78f)
         val step=houseGait.step(localPoint,target,dt,strideSpeed)
         if(gap>.003f&&!lockScreen&&!transferring){
             val nextPoint=RoomPoint(localPoint.x+dx*step/gap,localPoint.d+dz*step/gap)
-            if(!safeMotion||field.safe(IslandNavigation.world(zone,nextPoint),boatPermission))localPoint=nextPoint
+            if(!safeMotion||field.canStep(IslandNavigation.world(zone,localPoint),
+                    IslandNavigation.world(zone,nextPoint),boatPermission))localPoint=nextPoint
         }
         val safeEnd=if(safeMotion)nav.resolved()?.let{IslandNavigation.local(zone,it)} else spot.point
         val arrived=!portal.interim&&!transferring&&zone==spot.zone&&safeEnd!=null&&
             hypot(safeEnd.x-spot.point.x,safeEnd.d-spot.point.d)<.57f&&hypot(localPoint.x-safeEnd.x,localPoint.d-safeEnd.d)<.105f
         val pathBlocked=surface.blocked||(safeMotion&&safeEnd==null)
         navBlockedSeconds=if(pathBlocked&&active)navBlockedSeconds+dt else 0f
-        if(navBlockedSeconds>2.4f&&active&&task!=null&&refuge==null&&wildEvent==null){
+        if(navBlockedSeconds>2.4f&&active&&task!=null&&refuge==null&&wildEvent==null&&vignetteFrame==null){
             // Journal an ordinary walking break rather than repeating an unreachable job forever.
             state=state.copy(active=IslandSandbox.Task.WANDER,elapsed=0)
             nav.clear();worldJourney.snap(before,priorLocal);navBlockedSeconds=0f
         }
         if(refuge!=null&&arrived&&weather==IslandWeather.Kind.RAIN)islandRainVisitSeconds+=dt
-        val doTask=active&&play==null&&arrived&&task!=null&&showEncounter==null&&refuge==null&&wildEvent==null
+        val doTask=active&&!unboarded&&!returning&&play==null&&vignetteFrame==null&&arrived&&task!=null&&showEncounter==null&&refuge==null&&wildEvent==null
         val sleeping=(doTask&&task==IslandSandbox.Task.REST)||(recovering&&arrived)
-        val dark=shownMinute<330||shownMinute>=1200
-        val aboard=state.boat&&zone==HouseZone.SEA&&(task==IslandSandbox.Task.BOAT_FISH||(holding&&finishedTask==IslandSandbox.Task.BOAT_FISH))&&localPoint.d>=12.04f
-        val action=when {lockScreen||pathBlocked->Action.IDLE;aboard->Action.IDLE;play?.beat==IslandLeisure.Beat.MOVE&&!arrived->Action.WANDER;play!=null->Action.IDLE;!arrived->Action.WANDER;sleeping->Action.SLEEP;else->Action.IDLE}
+        val dark=eventMinute<330||eventMinute>=1200
+        val aboard=state.canLaunch&&zone==HouseZone.SEA&&((task?.needsBoat==true&&!unboarded&&(returning||!rain))||(holding&&finishedTask?.needsBoat==true))&&localPoint.d>=12.04f
+        val action=when {lockScreen||pathBlocked->Action.IDLE;aboard->Action.IDLE;vignetteFrame?.moving==true&&gap>.01f->Action.WANDER;vignetteFrame!=null->Action.IDLE;(play?.beat==IslandLeisure.Beat.MOVE||(leisure?.kind==IslandLeisure.Kind.SHALLOWS&&play?.beat==IslandLeisure.Beat.SETTLE))&&gap>.017f->Action.WANDER;play!=null->Action.IDLE;!arrived->Action.WANDER;sleeping->Action.SLEEP;else->Action.IDLE}
         val spent=state.elapsed
         var base=Behavior.pose(fieldTime,10f,action)
         val gaitOrigin=if(outdoors&&oldCenter!=null)RoomPoint(
@@ -566,10 +648,11 @@ class RenderLoop(private val context:Context,private val lockScreenActive:()->Bo
             val rebound=sin(stormPulse*PI.toFloat())
             base=base.copy(jump=base.jump+.075f*rebound,roll=base.roll-.12f*rebound,gazePitch=-9f)
         }
+        val shallowDip=if(!lockScreen&&zone==HouseZone.SEA&&localPoint.d>12.38f)play?.dip?:0f else 0f
         if(play!=null){
             val r=requireNotNull(leisure)
             val tilt=if(r.kind==IslandLeisure.Kind.THUNDER) -.16f else .05f*r.side
-            base=base.copy(jump=base.jump+play.hop,gazePitch=if(r.kind in setOf(IslandLeisure.Kind.CRAB,IslandLeisure.Kind.RAIN))14f else -3f,
+            base=base.copy(jump=base.jump+play.hop-.14f*shallowDip,gazePitch=if(r.kind in setOf(IslandLeisure.Kind.CRAB,IslandLeisure.Kind.RAIN,IslandLeisure.Kind.SHALLOWS))14f else -3f,
                 roll=base.roll+tilt*sin(leisureSeconds*2.4f),gazeYaw=if(r.kind==IslandLeisure.Kind.CAMERA)0f else 12f*r.side)
         }
         val startled=surpriseAt?.let{(now-it)/840f}?.takeIf{it in 0f..1f}?:0f
@@ -577,12 +660,24 @@ class RenderLoop(private val context:Context,private val lockScreenActive:()->Bo
             val pulse=sin(startled*PI.toFloat())
             base=base.copy(roll=base.roll+.13f*pulse,gazePitch=base.gazePitch-6f*pulse)
         }
-        val logCarry=active&&task==IslandSandbox.Task.HAUL_LOGS&&spent>=1800L&&refuge==null&&play==null&&wildEvent==null
-        val motion=if(logCarry)ActivityPose(1f,0f,0f,0f,0f,0f,0f,null,geometry?.rig?.hasHands()!=true,carryLogs=true)
+        vignetteFrame?.let { f ->
+            base=base.copy(gazeYaw=f.yaw,gazePitch=f.pitch,roll=base.roll+f.roll,
+                jump=base.jump+f.hop,squash=base.squash-f.crouch)
+        }
+        if(doTask&&task in setOf(IslandSandbox.Task.FARM,IslandSandbox.Task.TILL_PLOT,
+                IslandSandbox.Task.SOW_PLOT,IslandSandbox.Task.HARVEST_PLOT)){
+            // Work from the path alongside the bed rather than facing the camera over the flowers.
+            base=base.copy(yaw=-PI.toFloat()*.5f,gazePitch=16f)
+        }
+        val logCarry=active&&vignetteFrame==null&&task==IslandSandbox.Task.HAUL_LOGS&&spent>=1800L&&refuge==null&&play==null&&wildEvent==null
+        val motion=if(vignetteFrame!=null&&(vignetteFrame.hand>.01f||vignetteFrame.crouch>.01f))
+            ActivityPose(vignetteFrame.hand,0f,0f,0f,vignetteFrame.hand,0f,0f,null,geometry?.rig?.hasHands()!=true,
+                vignetteCrouch=vignetteFrame.crouch/.14f,vignetteCheer=vignette?.event?.motion==IslandVignettes.Motion.CELEBRATE)
+        else if(logCarry)ActivityPose(1f,0f,0f,0f,0f,0f,0f,null,geometry?.rig?.hasHands()!=true,carryLogs=true)
         else if(doTask)when(task){
-            IslandSandbox.Task.CHOP->{
+            IslandSandbox.Task.CHOP,IslandSandbox.Task.GATHER_BAMBOO->{
                 val cut=IslandChopMotion.at(spent)
-                base=base.copy(yaw=-.22f,gazePitch=8f)
+                base=base.copy(yaw=if(task==IslandSandbox.Task.GATHER_BAMBOO)1.57f else -.22f,gazePitch=8f)
                 ActivityPose(1f,0f,0f,0f,0f,0f,0f,null,geometry?.rig==null,chop=cut)
             }
             IslandSandbox.Task.FISH,IslandSandbox.Task.BOAT_FISH->{
@@ -592,23 +687,26 @@ class RenderLoop(private val context:Context,private val lockScreenActive:()->Bo
             }
             IslandSandbox.Task.EAT->IslandPlanner.movement(IslandLife.Phase.EAT,spent/1000f,geometry?.rig!=null)
             IslandSandbox.Task.FARM,IslandSandbox.Task.SOW_PLOT->IslandPlanner.movement(IslandLife.Phase.WATER,spent/1000f,geometry?.rig!=null)
-            IslandSandbox.Task.BRANCH,IslandSandbox.Task.STONE,IslandSandbox.Task.FORAGE,IslandSandbox.Task.DRIFTWOOD,IslandSandbox.Task.FIBER,IslandSandbox.Task.PEBBLES,IslandSandbox.Task.GATHER_LEAVES,IslandSandbox.Task.TILL_PLOT,IslandSandbox.Task.HARVEST_PLOT,IslandSandbox.Task.GATHER_CLAY,IslandSandbox.Task.GATHER_GRASS->
+            IslandSandbox.Task.BRANCH,IslandSandbox.Task.STONE,IslandSandbox.Task.FORAGE,IslandSandbox.Task.DRIFTWOOD,IslandSandbox.Task.FIBER,IslandSandbox.Task.PEBBLES,IslandSandbox.Task.GATHER_LEAVES,IslandSandbox.Task.GATHER_CRAB,IslandSandbox.Task.GATHER_BIRD,IslandSandbox.Task.TILL_PLOT,IslandSandbox.Task.HARVEST_PLOT,IslandSandbox.Task.GATHER_CLAY,IslandSandbox.Task.GATHER_GRASS->
                 WorldAct.motion(CraftWorld.start(CraftWorld.Mode.EMPTY).copy(act=CraftWorld.Act.FORAGE,elapsed=spent),geometry?.rig!=null)
             IslandSandbox.Task.MAKE_AXE,IslandSandbox.Task.TOY,IslandSandbox.Task.FOUNDATION,IslandSandbox.Task.WALLS,IslandSandbox.Task.ROOF,
             IslandSandbox.Task.BRIDGE_DECK,IslandSandbox.Task.BRIDGE_RAILS,IslandSandbox.Task.LEAF_SHELTER,IslandSandbox.Task.HUT_UPGRADE,
             IslandSandbox.Task.CLEAR_LAND,IslandSandbox.Task.PLANT,IslandSandbox.Task.CAVE_DIG,IslandSandbox.Task.BUILD_DOCK,IslandSandbox.Task.BUILD_BOAT,
-            IslandSandbox.Task.FIRST_FIRE,IslandSandbox.Task.MAKE_KNIFE,IslandSandbox.Task.COOK_FISH,
+            IslandSandbox.Task.FIRST_FIRE,IslandSandbox.Task.MAKE_KNIFE,IslandSandbox.Task.MAKE_BOW,IslandSandbox.Task.COOK_GAME,IslandSandbox.Task.COOK_FISH,
             IslandSandbox.Task.SAW_PLANKS,IslandSandbox.Task.CUT_STAKES,IslandSandbox.Task.BUILD_LEAN_TO,
             IslandSandbox.Task.FRAME_HUT,IslandSandbox.Task.DRY_LEAVES,IslandSandbox.Task.SPLIT_STONE,IslandSandbox.Task.BUILD_HEARTH,IslandSandbox.Task.BUILD_STOVE,IslandSandbox.Task.DRY_HAY->
                 WorldAct.motion(CraftWorld.start(CraftWorld.Mode.EMPTY).copy(act=CraftWorld.Act.BUILD,elapsed=spent),geometry?.rig!=null)
             IslandSandbox.Task.SURVEY,IslandSandbox.Task.LOOK_BIRDS,IslandSandbox.Task.CROSS,
-            IslandSandbox.Task.EXPLORE_FARBANK,IslandSandbox.Task.EXPLORE_GROVE->{
+            IslandSandbox.Task.EXPLORE_FARBANK,IslandSandbox.Task.EXPLORE_GROVE,IslandSandbox.Task.EXPLORE_SEA_CAVE->{
                 base=base.copy(gazeYaw=19f*sin(spent/560f),gazePitch=if(task==IslandSandbox.Task.SURVEY)12f else -8f,roll=.055f)
                 null
             }
             else->null
         }else null
-        val ranchReady=state.journal.any{it.task==IslandSandbox.Task.FEED_COW}
+        // Promote legacy saves from real journal entries without inventing progress.
+        val savedVisits=state.journal.count{it.task==IslandSandbox.Task.FEED_COW}.coerceAtMost(IslandCow.MAX_VISITS)
+        if(homeVisible&&cow.feedVisits==0&&savedVisits>0){cow=cow.copy(feedVisits=savedVisits);saveCow()}
+        val ranchReady=cow.feedVisits>0||savedVisits>0
         val cowFrame=if(ranchReady||task==IslandSandbox.Task.FEED_COW)IslandCow.frame(cow)else null
         if(homeVisible&&zone==HouseZone.GARDEN&&cowFrame!=null&&!rain){
             val previousCow=cow
@@ -626,10 +724,13 @@ class RenderLoop(private val context:Context,private val lockScreenActive:()->Bo
             else -> IslandProvisions.Intensity.LIGHT
         }
         mealState=IslandProvisions.tick(mealState,dtMs,active,intensity,settings.personality==ResidentPersonality.OUTDOOR)
-        val next=IslandSandbox.advance(state,dtMs,active&&showEncounter==null&&refuge==null&&wildEvent==null,arrived,false,dayNumber,shownMinute,wet=rain)
+        val next=IslandSandbox.advance(state,dtMs,active&&showEncounter==null&&refuge==null&&wildEvent==null&&vignetteFrame==null,arrived&&!unboarded&&!returning,false,dayNumber,shownMinute,wet=rain)
         val finished=next.count!=state.count
         if(finished){
-            if(task==IslandSandbox.Task.FEED_COW)wildFeedRequested=false
+            if(task==IslandSandbox.Task.FEED_COW){
+                wildFeedRequested=false
+                if(next.hay<state.hay){cow=IslandCow.journeyFeed(cow);saveCow()}
+            }
             sandboxFinishedAt=now; finishedTask=task
             val provisionAction=when(task){
                 IslandSandbox.Task.EAT->IslandProvisions.Action.MEAL
@@ -657,10 +758,15 @@ class RenderLoop(private val context:Context,private val lockScreenActive:()->Bo
                 IslandSandbox.Task.FIRST_FIRE -> if(next.hearth)"火がついた！" else "湿ってつかない。乾かしてから試そう。"
                 IslandSandbox.Task.MAKE_KNIFE -> "石の刃ができた。"
                 IslandSandbox.Task.FISH,IslandSandbox.Task.BOAT_FISH -> rolled.line ?: if(!next.hearth)"魚は持ち帰ろう。" else "魚が釣れた。"
+                IslandSandbox.Task.COOK_GAME -> if(state.rawCrab>0)"カニを調理した。" else "鳥の食材を調理した。"
+                IslandSandbox.Task.GATHER_CRAB -> "カニを持ち帰ろう。"
+                IslandSandbox.Task.GATHER_BIRD -> "鳥の食材を持ち帰ろう。"
+                IslandSandbox.Task.MAKE_BOW -> "島の弓ができた。"
                 IslandSandbox.Task.COOK_FISH -> if(next.knife)"下ごしらえして、魚の汁物に。" else "火で魚を焼こう。"
                 IslandSandbox.Task.HAUL_LOGS -> "丸太を資材置き場に運んだ。"
                 IslandSandbox.Task.SAW_PLANKS -> "板材ができた。"
-                IslandSandbox.Task.CUT_STAKES -> "柱にする木を削った。"
+                IslandSandbox.Task.GATHER_BAMBOO -> "竹を切った。支柱や屋根の補修に使えそう。"
+                IslandSandbox.Task.CUT_STAKES -> if(state.bamboo>next.bamboo)"竹で支柱を作った。" else "柱にする木を削った。"
                 IslandSandbox.Task.FRAME_HUT -> "小屋の骨組みが立った。"
                 IslandSandbox.Task.BUILD_LEAN_TO -> "木のあばら家ができた。"
                 IslandSandbox.Task.DRY_LEAVES -> "寝床に使う葉を乾かした。"
@@ -669,6 +775,7 @@ class RenderLoop(private val context:Context,private val lockScreenActive:()->Bo
                 IslandSandbox.Task.HUT_UPGRADE -> "小屋を広げられた！"
                 IslandSandbox.Task.BUILD_DOCK -> "船をつなげる場所ができた。"
                 IslandSandbox.Task.BUILD_BOAT -> "舟ができた。今度は沖で釣ろう。"
+                IslandSandbox.Task.EXPLORE_SEA_CAVE -> "入り江から海食洞の入口を見つけた。"
                 IslandSandbox.Task.DRIFTWOOD -> "流木を拾った。板に使えそう。"
                 IslandSandbox.Task.REPAIR_HUT -> "屋根を直した。これで雨の日も寝られる。"
                 IslandSandbox.Task.REPAIR_BRIDGE -> "傷んだ板を交換。橋をまた渡れる。"
@@ -710,9 +817,29 @@ class RenderLoop(private val context:Context,private val lockScreenActive:()->Bo
             else->null
         }
         val crossing=task in setOf(IslandSandbox.Task.CROSS,IslandSandbox.Task.EXPLORE_FARBANK)&&zone==HouseZone.RIVER
-        val farSea=task in setOf(IslandSandbox.Task.READ_NEWS,IslandSandbox.Task.BUILD_BOAT,IslandSandbox.Task.BUILD_DOCK,IslandSandbox.Task.BOAT_FISH)&&zone==HouseZone.SEA
+        val farSea=task in setOf(IslandSandbox.Task.READ_NEWS,IslandSandbox.Task.BUILD_BOAT,IslandSandbox.Task.BUILD_DOCK,IslandSandbox.Task.BOAT_FISH,IslandSandbox.Task.EXPLORE_SEA_CAVE)&&zone==HouseZone.SEA
         val camera=if(crossing||farSea)settings.camera.copy(yaw=settings.camera.yaw-if(crossing)5f else 0f,zoom=settings.camera.zoom*.78f,panX=(settings.camera.panX-if(crossing).20f else .06f).coerceAtLeast(-.45f))else settings.camera
-        val plainFraming=cinema.advance(dt,camera,actor,zone,CinematicCamera.intent(action,doTask,sleeping,finished),!lockScreen&&actorNear,motion=if(fishingVisual!=null).17f else if(holding||doTask).43f else .68f)
+        val orbitAllowed=!lockScreen&&outdoors&&actorNear&&!sleeping&&restAmount<.01f&&
+            settings.autoCamera&&settings.homeCamera==HomeCamera.FOLLOW&&now>=orbitPauseUntil&&
+            refuge==null&&leisure?.kind!=IslandLeisure.Kind.CAMERA
+        val atSummit=!transferring&&zone==HouseZone.MOUNTAIN&&
+            hypot(actor.x-IslandTerrain.summit.x,actor.d-IslandTerrain.summit.d)<.72f
+        val orbitIntent=when{
+            aboard -> IslandOrbit.Intent.BOAT
+            atSummit -> IslandOrbit.Intent.SUMMIT
+            action==Action.WANDER&&!pathBlocked -> IslandOrbit.Intent.TRAVEL
+            doTask||holding -> IslandOrbit.Intent.WORK
+            else -> IslandOrbit.Intent.OBSERVE
+        }
+        val orbitHeading=when(orbitIntent){
+            IslandOrbit.Intent.SUMMIT,IslandOrbit.Intent.BOAT -> IslandOrbit.lookToward(
+                RoomPoint(surface.center.x+actor.x,surface.center.d+actor.d),
+                IslandNavigation.world(HouseZone.SEA,RoomPoint(-.40f,15.90f)),houseGait.heading)
+            IslandOrbit.Intent.TRAVEL -> houseGait.heading
+            else -> base.yaw
+        }
+        val orbitShot=islandOrbit.advanceShot(dt,orbitAllowed,orbitIntent,orbitHeading,camera.yaw*.017453293f)
+        val plainFraming=cinema.advance(dt,camera,actor,zone,CinematicCamera.intent(action,doTask,sleeping,finished),!lockScreen&&actorNear&&settings.autoCamera&&settings.homeCamera==HomeCamera.FOLLOW,motion=if(fishingVisual!=null).17f else if(holding||doTask).43f else .68f).copy(islandOrbit=orbitShot)
         val framing=if(leisure?.kind==IslandLeisure.Kind.CAMERA){
             val push=((leisureSeconds-.9f)/1.05f).coerceIn(0f,1f)*((3.9f-leisureSeconds)/.7f).coerceIn(0f,1f)
             plainFraming.copy(faceMix=maxOf(plainFraming.faceMix,.64f*push))
@@ -729,10 +856,24 @@ class RenderLoop(private val context:Context,private val lockScreenActive:()->Bo
         val reacting=if(finished&&task !in setOf(IslandSandbox.Task.REST,IslandSandbox.Task.WANDER))ReactionIcon.SPARKLE else null
         val reaction=reactions.sample(now,reacting,sleepingUnsupported=sleeping&&settings.sleepDetails,suppressed=(!homeVisible&&!demo)||lockScreen)
         val saving=homeVisible&&power?.isPowerSaveMode==true
-        val sky=weatherTransition.advance(islandPower.advance(skyFrame,saving,settings.powerDusk,dt),weather,dt)
+        val eventSky=if(replay!=null)DaySky.at(eventMinute/60f) else skyFrame
+        val sky=weatherTransition.advance(islandPower.advance(eventSky,saving,settings.powerDusk,dt),weather,dt)
         val ambient=(if(zone==HouseZone.CAVE).68f else light)*(1f-.16f*weatherTransition.rain)
         val uiState=if(finished)next else state
-        if(homeVisible)IslandSurface.observe(uiState,zone,if(arrived)null else spot.zone)
+        if(homeVisible&&active){
+            val worldPoint=RoomPoint(surface.center.x+actor.x,surface.center.d+actor.d)
+            val onDeck=outdoors&&IslandNavigation.bridgeHeight(worldPoint,state.bridgeReady)>.035f
+            val place=if(onDeck)HouseZone.RIVER else zone
+            val picture=IslandResidentStatus.picture(task,moving=!arrived||transferring,
+                working=doTask&&!finished,crossing=onDeck&&(transferring||action==Action.WANDER||task==IslandSandbox.Task.CROSS),
+                sleeping=sleeping,sheltering=refuge!=null,playing=play!=null||vignetteFrame!=null,
+                encounter=wildEvent!=null||showEncounter!=null)
+            val destination=if(picture.phase==IslandResidentStatus.Phase.MOVING)spot.zone else null
+            IslandSurface.observe(uiState,place,destination)
+            val writer=residentStatusWriter?:IslandResidentStatus.Store(context).also{residentStatusWriter=it}
+            writer.observe(IslandResidentStatus.Snapshot(uiState.seed,place,picture.phase,picture.task,destination,
+                pasture=fenceVisible&&IslandResidentStatus.isPasture(place,worldPoint,doTask&&task==IslandSandbox.Task.FEED_COW)),now)
+        }
         val emojiMode=when {
             !homeVisible||!active||lockScreen -> IslandActionEmoji.Mode.OFF
             sleeping -> IslandActionEmoji.Mode.SLEEP
@@ -744,7 +885,8 @@ class RenderLoop(private val context:Context,private val lockScreenActive:()->Bo
             !arrived&&task!=null -> IslandActionEmoji.Mode.TRAVEL
             else -> IslandActionEmoji.Mode.OFF
         }
-        val emoji=actionEmoji.sample(now,task,emojiMode)
+        val emojiPlace=if(emojiMode==IslandActionEmoji.Mode.TRAVEL&&!arrived)spot.zone else zone
+        val emoji=actionEmoji.sample(now,task,emojiMode,emojiPlace)
         val wildCue=if(homeVisible&&wildEvent!=null&&boarSeconds<IslandBoar.DURATION)SpeechCue(when(wildEvent.phase){
             IslandBoar.Phase.RUSTLE->"🐗❗"
             IslandBoar.Phase.RETREAT->"💨"
@@ -761,14 +903,14 @@ class RenderLoop(private val context:Context,private val lockScreenActive:()->Bo
         sc.draw(width,height,base,settings,if(dark&&zone!=HouseZone.CAVE)maxOf(.50f,ambient) else ambient,fieldTime,action,frame,
             tumble=tumble.at(now,subtle=lockScreen),lockScreen=lockScreen,autoFraming=framing,bedside=bedsideMix,activity=motion,
             viewport=wallpaperViewport,reclined=sleeping||restAmount>.01f,restAmount=restAmount,reaction=reaction,blink=blink,
-            speechCue=if(homeVisible&&!lockScreen)stormCue?:discoverCue?:playCue?:wildCue?:touchedCue?:emoji else null,campRest=sleeping||restAmount>.01f,skyFrame=sky,fieldTime=fieldTime,
+            speechCue=if(replay!=null)vignetteFrame?.emoji?.let{SpeechCue(it,.91f)} else if(homeVisible&&!lockScreen)stormCue?:discoverCue?:playCue?:wildCue?:touchedCue?:vignetteFrame?.emoji?.let{SpeechCue(it,.91f)}?:emoji else null,campRest=sleeping||restAmount>.01f,skyFrame=sky,fieldTime=fieldTime,
             wetness=if(zone==HouseZone.CAVE)0f else weatherTransition.rain,cowFrame=cowFrame,windChime=IslandGifts.Gift.LANTERN in ownedGifts,
             ballGift=IslandGifts.Gift.BALL in ownedGifts,sandbox=uiState,sandboxWork=doTask&&!finished,
             rainShelter=rain&&refuge!=null&&zone==refuge.zone&&hypot(actor.x-refuge.point.x,actor.d-refuge.point.d)<.25f,
-            islandRainPlay=if(leisure?.kind==IslandLeisure.Kind.RAIN)leisureSeconds else -1f,
+            islandRainPlay=if(leisure?.kind==IslandLeisure.Kind.RAIN)leisureSeconds else -1f,islandShallowDip=shallowDip,
             islandTorch=homeVisible&&dark&&!saving&&!rain&&!sleeping&&!aboard&&!logCarry&&action==Action.WANDER&&(state.hearth||state.stove),
             aboard=aboard,islandInsideSleep=insideSleep,islandMatSleep=onMat,fishingVisual=fishingVisual,islandEncounter=showEncounter,encounterSeconds=(now-encounterAt).coerceAtLeast(0L)/1000f,
-            wildAnimals=if(lockScreen||transferring)emptyList() else IslandWildlife.frame(zone,fieldTime,shownMinute,state.seed,rain).filter{play?.crab==null||it.key!="wild_crab"}+listOfNotNull(wildEvent?.animal,play?.crab)+discoveredBirds,islandFootprints=trail)
+            wildAnimals=if(lockScreen||transferring)emptyList() else IslandWildlife.frame(zone,fieldTime,eventMinute,state.seed,rain).filter{play?.crab==null||it.key!="wild_crab"}+listOfNotNull(wildEvent?.animal,play?.crab,vignetteFrame?.prop?.let{it.copy(y=it.y+IslandTerrain.height(zone,it.x,it.d))})+discoveredBirds,islandFootprints=trail)
         check(eglSwapBuffers(display,eglSurface)){"EGL swap failed"}
         if(visible&&!closed)handler.postDelayed(frameCallback(),(IslandPower.frameDelayMs(saving,33L)-(SystemClock.elapsedRealtime()-now)).coerceAtLeast(5L))
     }

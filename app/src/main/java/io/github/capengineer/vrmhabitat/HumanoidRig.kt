@@ -31,7 +31,7 @@ class HumanoidRig(private val pivots:FloatArray,private val parents:IntArray){
         parents[hand]==NAMES.indexOf(side+"LowerArm")
     }
     internal fun hasFeet():Boolean=NAMES.indexOf("leftFoot").let{it>=0 && parents[it]==NAMES.indexOf("leftLowerLeg")}
-    internal fun palette(time:Float, action:Action,pose:Pose,activity:ActivityPose?,sleep:SleepPose?=null,seated:Boolean=false):FloatArray{
+    internal fun palette(time:Float, action:Action,pose:Pose,activity:ActivityPose?,sleep:SleepPose?=null,seated:Boolean=false,torch:Boolean=false):FloatArray{
         done.fill(false);active.fill(false)
         Matrix.setIdentityM(matrices,0);done[0]=true
         val a=Behavior.currentAction(time,action)
@@ -89,6 +89,22 @@ class HumanoidRig(private val pivots:FloatArray,private val parents:IntArray){
                     if(bone.endsWith("LowerArm")){r[0]-=65f*amount;r[1]+=activity.handWave*22f}
                 }
             }
+            if(activity!=null&&activity.vignetteCrouch>.001f&&hasFeet()){
+                val bend=activity.vignetteCrouch
+                when(NAMES[i]){
+                    "hips"->r[0]+=9f*bend
+                    "leftUpperLeg","rightUpperLeg"->r[0]-=27f*bend
+                    "leftLowerLeg","rightLowerLeg"->r[0]+=45f*bend
+                    "leftFoot","rightFoot"->r[0]-=11f*bend
+                }
+            }
+            if(activity?.vignetteCheer==true&&hasHands()){
+                val q=activity.handWave
+                when(NAMES[i]){
+                    "rightUpperArm","leftUpperArm"->{r[0]=-75f*q;r[2]=(if(NAMES[i].startsWith("right"))28f else -28f)*q}
+                    "rightLowerArm","leftLowerArm"->r[0]=-34f*q
+                }
+            }
             if(activity?.carryLogs==true&&hasHands())when(NAMES[i]){
                 "rightUpperArm","leftUpperArm"->{r[0]=-31f;r[1]=0f;r[2]=if(NAMES[i].startsWith("right"))13f else -13f}
                 "rightLowerArm","leftLowerArm"->{r[0]=-56f;r[1]=0f;r[2]=0f}
@@ -113,7 +129,51 @@ class HumanoidRig(private val pivots:FloatArray,private val parents:IntArray){
             active[i]=false;done[i]=true
         }
         for(i in 1 until COUNT)solve(i)
+        if(torch&&hasHands())poseTorchArm(pose.stridePhase)
         return matrices
+    }
+    private fun anchor(i:Int):TorchGripIk.V {
+        val k=i*3
+        val m=i*16
+        return TorchGripIk.V(
+            matrices[m]*pivots[k]+matrices[m+4]*pivots[k+1]+matrices[m+8]*pivots[k+2]+matrices[m+12],
+            matrices[m+1]*pivots[k]+matrices[m+5]*pivots[k+1]+matrices[m+9]*pivots[k+2]+matrices[m+13],
+            matrices[m+2]*pivots[k]+matrices[m+6]*pivots[k+1]+matrices[m+10]*pivots[k+2]+matrices[m+14]
+        )
+    }
+    private fun poseTorchArm(phase:Float) {
+        val upper=NAMES.indexOf("rightUpperArm");val lower=NAMES.indexOf("rightLowerArm");val hand=NAMES.indexOf("rightHand")
+        if(parents[lower]!=upper)return
+        val shoulder=anchor(upper); val elbow=anchor(lower); val wrist=anchor(hand)
+        val reach=TorchGripIk.solve(shoulder,elbow,wrist,anchor(NAMES.indexOf("leftUpperArm")),phase)?:return
+        fun steer(from:TorchGripIk.V,to:TorchGripIk.V,pivot:TorchGripIk.V,first:Int) {
+            val a=from.unit();val b=to.unit()
+            val dot=a.dot(b).coerceIn(-1f,1f)
+            if(dot>.99999f)return
+            val cross=a.cross(b)
+            val axis=if(cross.length()>.0001f)cross.unit() else {
+                val ref=if(abs(a.x)<.7f)TorchGripIk.V(1f,0f,0f) else TorchGripIk.V(0f,1f,0f)
+                a.cross(ref).unit()
+            }
+            Matrix.setIdentityM(local,0)
+            Matrix.translateM(local,0,pivot.x,pivot.y,pivot.z)
+            Matrix.rotateM(local,0,acos(dot)*180f/PI.toFloat(),axis.x,axis.y,axis.z)
+            Matrix.translateM(local,0,-pivot.x,-pivot.y,-pivot.z)
+            val result=FloatArray(16)
+            // Apply world-space swing to these three skinning matrices in chain order.
+            for(i in first..hand){
+                Matrix.multiplyMM(result,0,local,0,matrices,i*16)
+                result.copyInto(matrices,i*16)
+            }
+        }
+        steer(elbow-shoulder,reach.elbow-shoulder,shoulder,upper)
+        val bent=anchor(lower)
+        steer(anchor(hand)-bent,reach.wrist-bent,bent,lower)
+    }
+    internal fun torchGrip():FloatArray {
+        val elbow=anchor(NAMES.indexOf("rightLowerArm"));val wrist=anchor(NAMES.indexOf("rightHand"))
+        val center=wrist+(wrist-elbow)*.15f
+        return floatArrayOf(center.x,center.y,center.z,1f)
     }
     fun handPosition(palette:FloatArray, side:String="right"):FloatArray{
         val i=NAMES.indexOf(side+"Hand")

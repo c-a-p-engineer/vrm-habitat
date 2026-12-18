@@ -18,6 +18,10 @@ internal enum class IslandFooting(val speed:Float,val strideLength:Float,val kne
     }
 
     companion object {
+        fun atWorld(zone:HouseZone,world:RoomPoint,bridgeReady:Boolean,wetness:Float):IslandFooting =
+            if(IslandSurface.isSurface(zone)&&IslandNavigation.bridgeHeight(world,bridgeReady)>.001f)PAVED
+            else at(zone,IslandNavigation.local(zone,world),false,wetness)
+
         /** Bridge deck overrides wet terrain. Rain is blended by the renderer. */
         fun at(zone:HouseZone,p:RoomPoint,bridgeReady:Boolean,wetness:Float):IslandFooting=when {
             zone==HouseZone.RIVER&&bridgeReady&&p.x in -.15f..2.42f&&abs(p.d-7.90f)<.14f -> PAVED
