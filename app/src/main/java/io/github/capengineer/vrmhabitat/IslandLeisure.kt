@@ -41,11 +41,17 @@ internal object IslandLeisure {
             Kind.SHALLOWS->q*(1f-back*back*(3f-2f*back))
             else->q
         }
-        val p=IslandNavigation.mix(r.origin,r.target,travel)
+        val raw=IslandNavigation.mix(r.origin,r.target,travel)
+        val p=if(r.kind==Kind.CRAB||r.kind==Kind.SHALLOWS){
+            if(travel==0f)raw else raw.copy(d=CrescentCoast.dryBeachDepth(raw.x,raw.d))
+        }else raw
         val dip=if(r.kind==Kind.SHALLOWS&&b==Beat.POSE)
             sin(((t-endMove)/(r.kind.duration-1.85f-endMove)).coerceIn(0f,1f)*PI.toFloat()) else 0f
-        val crab=if(r.kind==Kind.CRAB)IslandWildlife.Animal("wild_crab",
-            (p.x+r.side*(.42f+.11f*q)).coerceIn(-2.03f,2.03f),(p.d+.19f).coerceAtMost(12.14f),.02f,.99f,if(r.side>0f)24f else -24f)else null
+        val crab=if(r.kind==Kind.CRAB){
+            val x=(p.x+r.side*(.42f+.11f*q)).coerceIn(-2.03f,2.03f)
+            val d=CrescentCoast.dryBeachDepth(x,(p.d+.19f).coerceAtMost(12.14f))
+            IslandWildlife.Animal("wild_crab",x,d,.02f,.99f,if(r.side>0f)24f else -24f)
+        }else null
         val cue=when(r.kind){
             Kind.CRAB->if(b==Beat.NOTICE||b==Beat.POSE)"🦀" else null
             Kind.CAMERA->if(b==Beat.MOVE)"💨" else if(b==Beat.POSE)"✨" else null

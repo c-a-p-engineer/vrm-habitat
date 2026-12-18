@@ -53,6 +53,18 @@ class IslandAccessTest {
         }
     }
 
+    @Test fun beachHighCampHasExactlyOneRenderedTerrainPeak() {
+        val p=CrescentCoast.highCamp
+        val mesh=BlockIslandMeshes.surface(false,null,null)
+        val height=IslandTerrain.worldHeight(p.x,p.d)
+        val vertices=mesh.xyz.indices.step(3).count { i ->
+            kotlin.math.abs(mesh.xyz[i]-p.x)<.0001f&&
+                kotlin.math.abs(mesh.xyz[i+1]-height)<.0001f&&
+                kotlin.math.abs(mesh.xyz[i+2]+p.d)<.0001f
+        }
+        assertEquals("four triangles meet at the one coastal hill peak",4,vertices)
+    }
+
     @Test fun stormRelocatesTheBeachSleeperNotTheirBedOrHome() {
         val beach=start.copy(site=IslandSandbox.Site.BEACH,shelter=true,leanTo=true,
             dryLeaves=1,houseStage=2)

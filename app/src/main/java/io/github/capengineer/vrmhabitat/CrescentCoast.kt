@@ -37,6 +37,12 @@ internal object CrescentCoast {
     fun boatWater(x: Float,d: Float): Boolean =
         (x in -.78f..-.02f&&d in 12.10f..16.30f) ||
         (sheltered(x,d)&&x in -.78f..27f&&d in 11.2f..34f)
+    // Keep coastal play on the dry side, including at lateral bends in the crescent.
+    fun dryBeachDepth(x:Float,desired:Float):Float {
+        var d=desired
+        repeat(80){if(signed(x,d)>=.006f)return d;d-=.035f}
+        return desired
+    }
     fun groundTint(x:Float,d:Float):Int {
         if(inner(x,d)<.15f&&d<30f)return if(inner(x,d)<.065f)0xd6b991 else 0xe7cb9d
         if(outer(x,d)<.11f)return if(sin(d*.68f+x*.3f)>.27f)0x819397 else 0x77888a

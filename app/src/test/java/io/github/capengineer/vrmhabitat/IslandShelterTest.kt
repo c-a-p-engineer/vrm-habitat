@@ -13,7 +13,11 @@ class IslandShelterTest {
     @Test fun properRoofIsSafeInStormButAnUnfinishedCabinIsNot(){
         val hut=start.copy(site=IslandSandbox.Site.BEACH,houseStage=3)
         assertEquals(RoomPoint(IslandSandbox.siteX(hut),IslandCabin.REST_D),IslandShelter.choose(IslandWeather.Kind.STORM,HouseZone.FOREST,hut)?.point)
-        assertEquals(IslandShelter.Cover.ROCK,IslandShelter.choose(IslandWeather.Kind.STORM,HouseZone.FOREST,hut,false)?.cover)
-        assertEquals(IslandShelter.Cover.ROCK,IslandShelter.choose(IslandWeather.Kind.STORM,HouseZone.FOREST,hut.copy(houseStage=2))?.cover)
+        for(refuge in listOf(
+            IslandShelter.choose(IslandWeather.Kind.STORM,HouseZone.FOREST,hut,false),
+            IslandShelter.choose(IslandWeather.Kind.STORM,HouseZone.FOREST,hut.copy(houseStage=2)))){
+            assertEquals(IslandShelter.Cover.HIGH_GROUND,refuge?.cover)
+            assertEquals(CrescentCoast.highCamp,refuge?.point)
+        }
     }
 }
