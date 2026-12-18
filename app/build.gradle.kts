@@ -11,14 +11,14 @@ android {
         minSdk = 26
         targetSdk = 35
         manifestPlaceholders["habitatLabel"] = "@string/app_name"
-        versionCode = 38
-        versionName = "0.33.0"
+        versionCode = 39
+        versionName = "0.33.1"
     }
     buildTypes.named("debug") {
         if (habitatPreview) {
-            applicationIdSuffix = ".preview26"
+            applicationIdSuffix = ".preview27"
             versionNameSuffix = "-preview"
-            manifestPlaceholders["habitatLabel"] = "VRM Habitat Preview 26"
+            manifestPlaceholders["habitatLabel"] = "VRM Habitat Preview 27"
         }
     }
     compileOptions {

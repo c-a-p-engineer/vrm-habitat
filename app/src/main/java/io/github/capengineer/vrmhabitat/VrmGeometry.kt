@@ -20,22 +20,22 @@ data class Geometry(val xyz: FloatArray, val colors: IntArray,
 
 /** Bounded glTF geometry, humanoid weights and authored VRM blink morphs. Not a full validator. */
 object VrmGeometry {
-    const val MAX_TRIANGLES = 250000
-    const val MAX_VERTICES = 250000
-    private const val MAX_NODES = 4096
+    const val MAX_TRIANGLES = VrmImportBudget.MAX_TRIANGLES
+    const val MAX_VERTICES = VrmImportBudget.MAX_VERTICES
 
-    fun readBytes(input: InputStream, progress: (Int) -> Unit = {}, maxBytes:Int=GlbHeader.MAX_DECLARED_BYTES.toInt()): ByteArray {
+    fun readBytes(input: InputStream, progress: (Int) -> Unit = {}, maxBytes:Int=GlbHeader.MAX_DECLARED_BYTES.toInt(), heapBudget:Long=VrmImportBudget.available()): ByteArray {
         val header = ByteArray(12)
         var n = 0
         while (n < 12) {
             val b = input.read(header, n, 12 - n)
-            require(b > 0)
+            require(b > 0) { "Truncated GLB header" }
             n += b
         }
         val raw = ByteBuffer.wrap(header).order(ByteOrder.LITTLE_ENDIAN)
         require(raw.int == 0x46546c67 && raw.int == 2) { "GLB 2.0 header required" }
         val declaredSize = raw.int.toLong() and 0xffffffffL
-        require(declaredSize <= maxBytes.toLong()) { "File exceeds ${maxBytes / (1024*1024)} MiB" }
+        VrmImportBudget.check(VrmImportBudget.Limit.FILE,declaredSize,minOf(maxBytes.toLong(),GlbHeader.MAX_DECLARED_BYTES))
+        VrmImportBudget.check(VrmImportBudget.Limit.MEMORY,declaredSize,heapBudget)
         val size = GlbHeader.declaredLength(header.inputStream())?.toInt() ?: error("Invalid GLB length")
         val all = ByteArray(size)
         header.copyInto(all)
@@ -52,13 +52,15 @@ object VrmGeometry {
         return all
     }
 
-    fun parse(data: ByteArray,requireVrm:Boolean=true,maxTriangles:Int=MAX_TRIANGLES): Geometry {
+    fun parse(data: ByteArray,requireVrm:Boolean=true,maxTriangles:Int=MAX_TRIANGLES, heapBudget:Long=VrmImportBudget.available()+data.size): Geometry {
         require(maxTriangles in 1..MAX_TRIANGLES)
         val maxVertices=if(requireVrm)MAX_VERTICES else minOf(MAX_VERTICES,maxTriangles*3)
         require(GlbHeader.declaredLength(data.inputStream()) == data.size.toLong())
         val b = ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN)
         val jsonLen = b.getInt(12)
-        require(jsonLen in 4..minOf(4 * 1024 * 1024, data.size - 28) && jsonLen % 4 == 0)
+        VrmImportBudget.check(VrmImportBudget.Limit.JSON,jsonLen.toLong(),4L*VrmImportBudget.MIB)
+        require(jsonLen in 4..(data.size-28) && jsonLen%4==0)
+        VrmImportBudget.check(VrmImportBudget.Limit.MEMORY,data.size.toLong()+jsonLen.toLong()*10+VrmImportBudget.MIB,heapBudget)
         require(b.getInt(16) == 0x4e4f534a)
         val root = JSONObject(String(data, 20, jsonLen, Charsets.UTF_8).trim())
         val binHeader = 20 + jsonLen
@@ -76,7 +78,8 @@ object VrmGeometry {
         val views = root.getJSONArray("bufferViews")
         val access = root.getJSONArray("accessors")
         val nodes = root.getJSONArray("nodes")
-        require(nodes.length() in 1..MAX_NODES)
+        VrmImportBudget.check(VrmImportBudget.Limit.NODES,nodes.length().toLong(),VrmImportBudget.MAX_NODES.toLong())
+        require(nodes.length()>0)
         val meshes = root.getJSONArray("meshes")
         val materials = root.optJSONArray("materials") ?: JSONArray()
         val blink = if(requireVrm) VrmBlinkBindings.read(ext,v0,if(v0)meshes.length() else nodes.length()) else null
@@ -84,12 +87,6 @@ object VrmGeometry {
         val blinkSlices=ArrayList<BlinkSlice>()
         val blinkCovered=mutableSetOf<Pair<Int,Int>>()
         var badBlink=false
-        val positions = FloatArray(maxTriangles * 9)
-        val colors = IntArray(maxTriangles)
-        val emissive=IntArray(maxTriangles)
-        val normals = FloatArray(maxTriangles * 9)
-        val joints = ByteArray(maxTriangles * 12)
-        val weights = FloatArray(maxTriangles * 12)
         val boneNames = HumanoidRig.NAMES
         val boneNodes = IntArray(boneNames.size) { -1 }
         val humanoid = if(v0) ext.optJSONObject("VRM")?.optJSONObject("humanoid") else ext.optJSONObject("VRMC_vrm")?.optJSONObject("humanoid")
@@ -126,7 +123,6 @@ object VrmGeometry {
         }
         val skins=root.optJSONArray("skins")?:JSONArray()
         var tris = 0
-        var processedVertices = 0
         val visited = BooleanArray(nodes.length())
 
         data class Span(val start: Int, val stride: Int, val count: Int, val type: Int)
@@ -145,10 +141,43 @@ object VrmGeometry {
             val element = size * width
             val stride = v.optInt("byteStride",element)
             require(vo >= 0 && vl >= 0 && vo.toLong()+vl <= declared)
-            require(ao >= 0 && count in 1..(if(shape=="SCALAR") maxTriangles*3 else maxVertices) && stride >= element && stride <= 252)
+            require(ao >= 0 && count >= 1 && stride >= element && stride <= 252)
             require(ao.toLong() + (count-1L)*stride + element <= vl)
             return Span(binStart+vo+ao,stride,count,component)
         }
+        // Count only the visible scene. Multiple nodes sharing a mesh each expand its primitives.
+        val scene=root.getJSONArray("scenes").getJSONObject(root.optInt("scene",0)).getJSONArray("nodes")
+        val count=VrmImportBudget.Count(maxTriangles,maxVertices)
+        val counted=BooleanArray(nodes.length())
+        fun preflight(index:Int,depth:Int) {
+            require(index in 0 until nodes.length()&&!counted[index]&&depth<128)
+            counted[index]=true
+            val node=nodes.getJSONObject(index)
+            if(node.has("mesh")) {
+                val mesh=node.getInt("mesh")
+                val primitives=meshes.getJSONObject(mesh).getJSONArray("primitives")
+                val mayBlink=blink?.groups?.get(if(v0)mesh else index)!=null
+                for(i in 0 until primitives.length()){
+                    val prim=primitives.getJSONObject(i)
+                    require(prim.optInt("mode",4)==4){"Only triangle primitives supported"}
+                    val pos=span(prim.getJSONObject("attributes").getInt("POSITION"),"VEC3",3,setOf(5126))
+                    val ids=if(prim.has("indices"))span(prim.getInt("indices"),"SCALAR",1,setOf(5121,5123,5125)) else null
+                    count.add(pos.count,ids?.count?:pos.count,mayBlink)
+                }
+            }
+            val children=node.optJSONArray("children")?:JSONArray()
+            for(i in 0 until children.length())preflight(children.getInt(i),depth+1)
+        }
+        for(i in 0 until scene.length())preflight(scene.getInt(i),0)
+        require(count.triangles>0){"No triangles in selected scene"}
+        VrmImportBudget.check(VrmImportBudget.Limit.MEMORY,count.estimatedHeap(data.size,jsonLen),heapBudget)
+        val ntri=count.triangles
+        val positions=FloatArray(ntri*9)
+        val colors=IntArray(ntri)
+        val emissive=IntArray(ntri)
+        val normals=FloatArray(ntri*9)
+        val joints=ByteArray(ntri*12)
+        val weights=FloatArray(ntri*12)
         // The regular mesh parser keeps its deliberately narrow dense layout. Optional
         // morph accessors support glTF sparse stores without changing base import behavior.
         fun morph(index:Int,expectedCount:Int):FloatArray {
@@ -252,8 +281,6 @@ object VrmGeometry {
                     require(prim.optInt("mode",4)==4) { "Only triangle primitives supported" }
                     val attr=prim.getJSONObject("attributes")
                     val pos=span(attr.getInt("POSITION"),"VEC3",3,setOf(5126))
-                    processedVertices += pos.count
-                    require(processedVertices <= maxVertices) { "Vertex limit exceeded: $processedVertices / $maxVertices" }
                     val verts=FloatArray(pos.count*3)
                     val ns=if(attr.has("NORMAL"))span(attr.getInt("NORMAL"),"VEC3",3,setOf(5126)) else null
                     val js=if(attr.has("JOINTS_0")&&node.has("skin"))span(attr.getInt("JOINTS_0"),"VEC4",4,setOf(5121,5123)) else null
@@ -283,7 +310,7 @@ object VrmGeometry {
                     val ids=if(prim.has("indices")) span(prim.getInt("indices"),"SCALAR",1,setOf(5121,5123,5125)) else null
                     val count=ids?.count ?: pos.count
                     require(count%3==0) { "Invalid triangle index count" }
-                    require(tris+count/3<=maxTriangles) { "Triangle limit exceeded: ${tris+count/3} / $maxTriangles" }
+                    check(tris+count/3<=ntri)
                     val material=prim.optInt("material",-1)
                     var blinkPos:FloatArray?=null
                     var blinkNorm:FloatArray?=null
@@ -362,9 +389,8 @@ object VrmGeometry {
             val children=node.optJSONArray("children")?:JSONArray()
             for(i in 0 until children.length())visit(children.getInt(i),world,depth+1)
         }
-        val scene=root.getJSONArray("scenes").getJSONObject(root.optInt("scene",0)).getJSONArray("nodes")
         for(i in 0 until scene.length())visit(scene.getInt(i),identity(),0)
-        require(tris>0)
+        check(tris==ntri)
         var minX=Float.POSITIVE_INFINITY;var maxX=Float.NEGATIVE_INFINITY
         var minY=Float.POSITIVE_INFINITY;var maxY=Float.NEGATIVE_INFINITY
         var minZ=Float.POSITIVE_INFINITY;var maxZ=Float.NEGATIVE_INFINITY
@@ -396,8 +422,7 @@ object VrmGeometry {
             slice.position?.let { a -> for(i in a.indices)blinkDelta[slice.start+i]=a[i]*scale }
             if(blinkNormal!=null) slice.normal?.copyInto(blinkNormal,slice.start)
         }
-        return Geometry(positions.copyOf(tris*9),colors.copyOf(tris),normals.copyOf(tris*9),
-            joints.copyOf(tris*12),weights.copyOf(tris*12),rig,emissive.copyOf(tris),
+        return Geometry(positions,colors,normals,joints,weights,rig,emissive,
             blinkDelta,blinkNormal,completeBlink&&blink?.binary==true)
     }
 }
